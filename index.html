@@ -1174,7 +1174,7 @@ function aOp(id){const o=S.opps.find(x=>x.id===id);if(!o)return;if(o.e<3){const 
 function dOp(id){cfm('¿Eliminar esta oportunidad?',()=>{const o=S.opps.find(x=>x.id===id);if(o)log('Eliminó','Oportunidad',o.t,{titulo:o.t,cliente:o.c||'',monto:fGF(o.m),etapa:EOP[o.e]||''},null);S.opps=S.opps.filter(x=>x.id!==id);S.recordatorios=S.recordatorios.filter(r=>r.oppId!==id);sv();rOp();rD();tst('Eliminada')},'Eliminar')}
 
 /* WAZZUP */
-function pV(){const vs=vAct();if(!vs.length)return'';if(S.config.dist==='aleatoria')return vs[Math.floor(Math.random()*vs.length)].id;let mn=Infinity,p=vs[0].id;vs.forEach(v=>{const n=S.conversaciones.filter(c=>c.vendedorId===v.id).length;if(n<mn){mn=n;p=v.id}});return p}
+function pV(tel){const vs=vAct();if(!vs.length)return'';if(S.config.dist==='aleatoria'){const so=[...vs].sort((a,b)=>String(a.id)<String(b.id)?-1:1);let h=0;const t=String(tel||'');for(let i=0;i<t.length;i++)h=(h*31+t.charCodeAt(i))>>>0;return so[h%so.length].id}let mn=Infinity,p=vs[0].id;vs.forEach(v=>{const n=S.conversaciones.filter(c=>c.vendedorId===v.id).length;if(n<mn){mn=n;p=v.id}});return p}
 function borrarTodasConv(){
 if(!isOwnerView()){tst('Solo el dueño puede borrar');return}
 const n=S.conversaciones.length;
@@ -1192,7 +1192,7 @@ const t=nTel(tel);if(!t)return null;
 let c=S.conversaciones.find(x=>x.telefono===t);let nv=false;
 if(wid&&c&&c.mensajes.some(m=>m.wid===wid))return c;
 const esProv=S.proveedores.some(p=>nTel(p.tel)===t);
-if(!c){nv=true;const vd=pV();c={id:'wa'+t,telefono:t,contactoNombre:(nm||'').trim()||t,vendedorId:vd,leadId:null,tipo:esProv?'proveedor':'cliente',respondida:false,mensajes:[],sinLeer:0,ultimaActividad:nI(),creado:nI()};S.conversaciones=[c,...S.conversaciones.filter(x=>x.id!==c.id)];
+if(!c){nv=true;const vd=pV(t);c={id:'wa'+t,telefono:t,contactoNombre:(nm||'').trim()||t,vendedorId:vd,leadId:null,tipo:esProv?'proveedor':'cliente',respondida:false,mensajes:[],sinLeer:0,ultimaActividad:nI(),creado:nI()};S.conversaciones=[c,...S.conversaciones.filter(x=>x.id!==c.id)];
 if(c.tipo==='cliente'){const lid='lwa'+t;c.leadId=lid;if(!S.leads.some(x=>x.id===lid)){const l={id:lid,n:c.contactoNombre,c:c.contactoNombre,tel:t,org:'WhatsApp',et:'Nuevo',vendedorId:vd,conversacionId:c.id,origenWazzup:true,creado:nI()};S.leads.unshift(l);log('Creó','Lead',c.contactoNombre+' (Wazzup)',null,{nombre:c.contactoNombre,telefono:t,origen:'WhatsApp',etapa:'Nuevo',vendedor:vN(vd)})}}
 aN(c.tipo==='proveedor'?'or':'wa',c.tipo==='proveedor'?'Mensaje de proveedor':'Nuevo lead por Wazzup',c.contactoNombre+(vd?' · '+vN(vd):' · sin vendedor'));}
 c.mensajes.push({id:uid(),de:'cliente',texto:(tx||'').trim(),ts:nI(),hora:nT(),attachment:storeAtt(at),wid:wid});
@@ -1215,7 +1215,7 @@ function recibirPropio(tel,tx,at,wid){
 const t=nTel(tel);if(!t)return;
 let c=S.conversaciones.find(x=>x.telefono===t);
 if(wid&&c&&c.mensajes.some(m=>m.wid===wid))return;
-if(!c){const esProv=S.proveedores.some(p=>nTel(p.tel)===t);const vd=pV();c={id:'wa'+t,telefono:t,contactoNombre:t,vendedorId:vd,leadId:null,tipo:esProv?'proveedor':'cliente',respondida:true,mensajes:[],sinLeer:0,ultimaActividad:nI(),creado:nI()};S.conversaciones=[c,...S.conversaciones.filter(x=>x.id!==c.id)];}
+if(!c){const esProv=S.proveedores.some(p=>nTel(p.tel)===t);const vd=pV(t);c={id:'wa'+t,telefono:t,contactoNombre:t,vendedorId:vd,leadId:null,tipo:esProv?'proveedor':'cliente',respondida:true,mensajes:[],sinLeer:0,ultimaActividad:nI(),creado:nI()};S.conversaciones=[c,...S.conversaciones.filter(x=>x.id!==c.id)];}
 c.mensajes.push({id:uid(),de:'vendedor',texto:(tx||'').trim(),ts:nI(),hora:nT(),vendedorId:c.vendedorId,attachment:storeAtt(at),desdeCelular:true,wid:wid});
 c.ultimaActividad=nI();c.respondida=true;
 S.conversaciones=[c,...S.conversaciones.filter(x=>x.id!==c.id)];
