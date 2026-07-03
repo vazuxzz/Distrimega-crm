@@ -826,25 +826,25 @@ const DB_MAP={
   out:o=>({id:o.id,ts:o.ts,user_id:o.uid||null,user_name:o.userName||'',user_rol:o.userRol||'',accion:o.accion||'',entidad:o.entidad||'',detalle:o.detalle||'',antes:o.antes,despues:o.despues}),
   in:r=>({id:r.id,ts:r.ts,uid:r.user_id,userName:r.user_name||'',userRol:r.user_rol||'',accion:r.accion,entidad:r.entidad,detalle:r.detalle||'',antes:r.antes,despues:r.despues})}
 };
-let _lastSnap={};
+let _lastSnap={};let _lastSig={};
 function snapIds(k){return new Set((S[k]||[]).map(x=>x.id))}
-function takeSnap(){_lastSnap={};Object.keys(DB_MAP).forEach(k=>{_lastSnap[k]=snapIds(k)})}
+function takeSnap(){_lastSnap={};_lastSig={};Object.keys(DB_MAP).forEach(k=>{const m=DB_MAP[k];_lastSnap[k]=snapIds(k);const sm=new Map();(S[k]||[]).forEach(o=>{try{sm.set(o.id,JSON.stringify(m.out(o)))}catch{}});_lastSig[k]=sm})}
 async function dbLoad(){if(!window.supabase){return false}SB=window.supabase.createClient(SB_URL,SB_KEY);try{const ks=Object.keys(DB_MAP);for(const k of ks){const m=DB_MAP[k];let q=SB.from(m.tb).select('*');if(k==='audit')q=q.order('ts',{ascending:false}).limit(2000);else if(k==='notif')q=q.order('creado',{ascending:false}).limit(20);const{data,error}=await q;if(error){console.warn('dbLoad '+k+':',error.message);continue}S[k]=(data||[]).map(m.in)}const{data:cfg}=await SB.from('configuracion').select('*').eq('id','main').single();if(cfg){S.config={miWa:cfg.mi_wa||'',autoLead:cfg.auto_lead!==false,dist:cfg.distribucion||'aleatoria',apiKey:cfg.api_key||'',apiProv:cfg.api_prov||'',apiOn:!!cfg.api_on}}_dbReady=true;takeSnap();dbSubscribe();return true}catch(e){console.warn('dbLoad fail:',e);return false}}
 let _rtCh=[],_renderT=null,_applyingRemote=false;
 function scheduleRender(){clearTimeout(_renderT);_renderT=setTimeout(()=>{try{rA()}catch{}},120)}
-function applyRemote(k,ev,row,old){const m=DB_MAP[k];_applyingRemote=true;try{if(ev==='DELETE'){const id=(old&&old.id)||(row&&row.id);if(id)S[k]=(S[k]||[]).filter(x=>x.id!==id)}else{const obj=m.in(row);if(!S[k])S[k]=[];const idx=S[k].findIndex(x=>x.id===obj.id);if(idx>=0)S[k][idx]=obj;else S[k].unshift(obj)}try{localStorage.setItem(LS,JSON.stringify(S))}catch{}if(_lastSnap[k]){if(ev==='DELETE'){const id=(old&&old.id)||(row&&row.id);if(id)_lastSnap[k].delete(id)}else _lastSnap[k].add(row.id)}}finally{_applyingRemote=false}scheduleRender()}
+function applyRemote(k,ev,row,old){const m=DB_MAP[k];_applyingRemote=true;try{if(ev==='DELETE'){const id=(old&&old.id)||(row&&row.id);if(id){S[k]=(S[k]||[]).filter(x=>x.id!==id);if(_lastSig[k])_lastSig[k].delete(id)}}else{const obj=m.in(row);if(!S[k])S[k]=[];const idx=S[k].findIndex(x=>x.id===obj.id);if(idx>=0)S[k][idx]=obj;else S[k].unshift(obj);if(_lastSig[k])try{_lastSig[k].set(obj.id,JSON.stringify(m.out(obj)))}catch{}}try{localStorage.setItem(LS,JSON.stringify(S))}catch{}if(_lastSnap[k]){if(ev==='DELETE'){const id=(old&&old.id)||(row&&row.id);if(id)_lastSnap[k].delete(id)}else _lastSnap[k].add(row.id)}}finally{_applyingRemote=false}scheduleRender()}
 function applyRemoteConfig(row){_applyingRemote=true;try{S.config={miWa:row.mi_wa||'',autoLead:row.auto_lead!==false,dist:row.distribucion||'aleatoria',apiKey:row.api_key||'',apiProv:row.api_prov||'',apiOn:!!row.api_on};try{localStorage.setItem(LS,JSON.stringify(S))}catch{}}finally{_applyingRemote=false}scheduleRender()}
 function dbSubscribe(){if(!SB){console.warn('❌ SB no inicializado');return}
  _rtCh.forEach(c=>{try{c.unsubscribe()}catch{}});_rtCh=[];
  console.log('🔄 Inicializando Realtime subscriptions...');
  const handler=(k,ev,row,old)=>{
   const m=DB_MAP[k];console.log('📨 RT event:',k,ev,row?.id||old?.id);
-  if(_syncing){console.log('⏸️ Sync en progreso, ignorando');return}
+  
   applyRemote(k,ev,row||{},old||{})
  };
  const cfgHandler=(row)=>{
   console.log('📨 Config update');
-  if(_syncing){console.log('⏸️ Sync en progreso');return}
+  
   applyRemoteConfig(row)
  };
  for(const k of Object.keys(DB_MAP)){
@@ -872,7 +872,7 @@ function dbSubscribe(){if(!SB){console.warn('❌ SB no inicializado');return}
 let _syncT=null,_syncing=false,_syncDirty=false;
 function dbSync(){if(!_dbReady||!SB){return}if(_syncing){_syncDirty=true;return}_syncing=true;_syncDirty=false;
  (async()=>{try{const cfg={id:'main',mi_wa:S.config.miWa||'',auto_lead:!!S.config.autoLead,distribucion:S.config.dist||'aleatoria',api_key:S.config.apiKey||'',api_prov:S.config.apiProv||'',api_on:!!S.config.apiOn};await SB.from('configuracion').upsert(cfg);
-  for(const k of Object.keys(DB_MAP)){const m=DB_MAP[k];const arr=S[k]||[];const cur=new Set(arr.map(x=>x.id));const prev=_lastSnap[k]||new Set();const toDel=[...prev].filter(id=>!cur.has(id));if(toDel.length){await SB.from(m.tb).delete().in('id',toDel)}if(arr.length){const rows=arr.map(m.out);for(let i=0;i<rows.length;i+=500){await SB.from(m.tb).upsert(rows.slice(i,i+500),{onConflict:'id'})}}_lastSnap[k]=cur}}catch(e){console.warn('dbSync err:',e)}_syncing=false;if(_syncDirty)setTimeout(dbSync,200)})()}
+  for(const k of Object.keys(DB_MAP)){const m=DB_MAP[k];const arr=S[k]||[];const cur=new Set(arr.map(x=>x.id));const prev=_lastSnap[k]||new Set();const toDel=[...prev].filter(id=>!cur.has(id));if(toDel.length){await SB.from(m.tb).delete().in('id',toDel)}const sig=_lastSig[k]||new Map();const nsig=new Map();const changed=[];for(const o of arr){const row=m.out(o);const s=JSON.stringify(row);nsig.set(o.id,s);if(sig.get(o.id)!==s)changed.push(row)}if(changed.length){for(let i=0;i<changed.length;i+=500){await SB.from(m.tb).upsert(changed.slice(i,i+500),{onConflict:'id'})}}_lastSig[k]=nsig;_lastSnap[k]=cur}}catch(e){console.warn('dbSync err:',e)}_syncing=false;if(_syncDirty)setTimeout(dbSync,200)})()}
 function load(){try{const r=localStorage.getItem(LS);if(!r)return JSON.parse(JSON.stringify(DEF));const p=JSON.parse(r);for(const k in DEF)if(!(k in p))p[k]=JSON.parse(JSON.stringify(DEF[k]));return p}catch{return JSON.parse(JSON.stringify(DEF))}}
 function sv(){try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){try{const slim={...S,audit:[],notif:(S.notif||[]).slice(0,10),conversaciones:(S.conversaciones||[]).map(c=>({...c,mensajes:(c.mensajes||[]).slice(-80)}))};localStorage.setItem(LS,JSON.stringify(slim))}catch(e2){try{const min={...S,audit:[],notif:[],conversaciones:(S.conversaciones||[]).map(c=>({...c,mensajes:(c.mensajes||[]).slice(-20)}))};localStorage.setItem(LS,JSON.stringify(min))}catch{}}}if(_dbReady&&!_applyingRemote){clearTimeout(_syncT);_syncT=setTimeout(dbSync,600)}}
 async function bootstrap(){const ok=await dbLoad();if(!ok){S=norm(load())}else{S.sesion=load().sesion||{uid:null};S.ui=load().ui||DEF.ui;for(const k in DEF)if(!(k in S))S[k]=JSON.parse(JSON.stringify(DEF[k]));S=norm(S)}const u=uA();if(u){iniA()}else{mLanding()}}
