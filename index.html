@@ -788,8 +788,18 @@ function norm(s){
 (s.conversaciones||[]).forEach(c=>{if(!c.tipo)c.tipo='cliente';if(c.respondida===undefined)c.respondida=(c.mensajes||[]).some(m=>m.de==='vendedor'&&!m.auto)});
 if(!s.proveedores)s.proveedores=[];if(!s.productos)s.productos=[];
 if(!s.ui)s.ui={};if(s.ui.viewAs===undefined)s.ui.viewAs=null;if(!s.ui.wzTipo)s.ui.wzTipo='cliente';
+/* El rol "dueño" se usa en todo el código pero nunca se asignaba a nadie, así que
+   quedaban ocultos el QR, el botón de borrar chats y los paneles de administración.
+   Si no hay dueño, asciende al usuario más antiguo (el que instaló el CRM). */
+const _us=s.usuarios||[];
+if(_us.length&&!_us.some(u=>u.rol==='owner')){
+ const _ord=[..._us].sort((a,b)=>String(a.creado||'9999').localeCompare(String(b.creado||'9999')));
+ const _d=_ord.find(u=>u.rol==='admin')||_ord[0];
+ if(_d){_d.rol='owner';if(!_d.permisos)_d.permisos={};PERMS.forEach(p=>_d.permisos[p]=true);_d.activo=true;_promovido=true;console.warn('Sin dueño: se asignó el rol a '+_d.nombre)}
+}
 return s;
 }
+let _promovido=false;
 let S=JSON.parse(JSON.stringify(DEF));
 const SB_URL='https://mteygebgjontulocpbys.supabase.co';
 const SB_KEY='sb_publishable_dXRY4OyK6b0stzFwwXZ6VA_marQhSF1';
@@ -829,7 +839,29 @@ const DB_MAP={
 let _lastSnap={};let _lastSig={};
 function snapIds(k){return new Set((S[k]||[]).map(x=>x.id))}
 function takeSnap(){_lastSnap={};_lastSig={};Object.keys(DB_MAP).forEach(k=>{const m=DB_MAP[k];_lastSnap[k]=snapIds(k);const sm=new Map();(S[k]||[]).forEach(o=>{try{sm.set(o.id,JSON.stringify(m.out(o)))}catch{}});_lastSig[k]=sm})}
-async function dbLoad(){if(!window.supabase){return false}SB=window.supabase.createClient(SB_URL,SB_KEY);try{const ks=Object.keys(DB_MAP);for(const k of ks){const m=DB_MAP[k];let q=SB.from(m.tb).select('*');if(k==='audit')q=q.order('ts',{ascending:false}).limit(2000);else if(k==='notif')q=q.order('creado',{ascending:false}).limit(20);const{data,error}=await q;if(error){console.warn('dbLoad '+k+':',error.message);continue}S[k]=(data||[]).map(m.in)}const{data:cfg}=await SB.from('configuracion').select('*').eq('id','main').single();if(cfg){S.config={miWa:cfg.mi_wa||'',autoLead:cfg.auto_lead!==false,dist:cfg.distribucion||'aleatoria',apiKey:cfg.api_key||'',apiProv:cfg.api_prov||'',apiOn:!!cfg.api_on}}_dbReady=true;takeSnap();dbSubscribe();return true}catch(e){console.warn('dbLoad fail:',e);return false}}
+const DB_TIMEOUT=15000;
+function pTimeout(pr,ms,label){return Promise.race([Promise.resolve(pr),new Promise((_,rj)=>setTimeout(()=>rj(new Error('tiempo agotado ('+label+')')),ms))])}
+async function dbLoad(){
+ if(!window.supabase){console.warn('supabase-js no cargó: se sigue en modo local');return false}
+ try{SB=window.supabase.createClient(SB_URL,SB_KEY)}catch(e){console.warn('createClient falló:',e);SB=null;return false}
+ const ks=Object.keys(DB_MAP);
+ const res=await Promise.all(ks.map(async k=>{
+  const m=DB_MAP[k];
+  let q=SB.from(m.tb).select('*');
+  if(k==='audit')q=q.order('ts',{ascending:false}).limit(2000);
+  else if(k==='notif')q=q.order('creado',{ascending:false}).limit(20);
+  try{const{data,error}=await pTimeout(q,DB_TIMEOUT,m.tb);if(error){console.warn('dbLoad '+k+':',error.message);return null}return data||[]}
+  catch(e){console.warn('dbLoad '+k+':',e.message);return null}
+ }));
+ let ok=0;ks.forEach((k,i)=>{if(res[i]){S[k]=res[i].map(DB_MAP[k].in);ok++}});
+ if(!ok){console.warn('dbLoad: ninguna tabla respondió, se sigue en modo local');SB=null;return false}
+ try{const{data:cfg}=await pTimeout(SB.from('configuracion').select('*').eq('id','main').maybeSingle(),DB_TIMEOUT,'configuracion');
+  if(cfg)S.config={miWa:cfg.mi_wa||'',autoLead:cfg.auto_lead!==false,dist:cfg.distribucion||'aleatoria',apiKey:cfg.api_key||'',serverUrl:(S.config&&S.config.serverUrl)||'',apiProv:cfg.api_prov||'',apiOn:!!cfg.api_on}}
+ catch(e){console.warn('dbLoad configuracion:',e.message)}
+ _dbReady=true;takeSnap();
+ try{dbSubscribe()}catch(e){console.warn('realtime falló:',e)}
+ return true
+}
 let _rtCh=[],_renderT=null,_applyingRemote=false;
 function scheduleRender(){clearTimeout(_renderT);_renderT=setTimeout(()=>{try{rA()}catch{}},120)}
 function applyRemote(k,ev,row,old){const m=DB_MAP[k];_applyingRemote=true;try{if(ev==='DELETE'){const id=(old&&old.id)||(row&&row.id);if(id){S[k]=(S[k]||[]).filter(x=>x.id!==id);if(_lastSig[k])_lastSig[k].delete(id)}}else{const obj=m.in(row);if(!S[k])S[k]=[];const idx=S[k].findIndex(x=>x.id===obj.id);if(idx>=0)S[k][idx]=obj;else S[k].unshift(obj);if(_lastSig[k])try{_lastSig[k].set(obj.id,JSON.stringify(m.out(obj)))}catch{}}try{localStorage.setItem(LS,JSON.stringify(S))}catch{}if(_lastSnap[k]){if(ev==='DELETE'){const id=(old&&old.id)||(row&&row.id);if(id)_lastSnap[k].delete(id)}else _lastSnap[k].add(row.id)}}finally{_applyingRemote=false}scheduleRender()}
@@ -875,7 +907,23 @@ function dbSync(){if(!_dbReady||!SB){return}if(_syncing){_syncDirty=true;return}
   for(const k of Object.keys(DB_MAP)){const m=DB_MAP[k];const arr=S[k]||[];const cur=new Set(arr.map(x=>x.id));const prev=_lastSnap[k]||new Set();const toDel=[...prev].filter(id=>!cur.has(id));if(toDel.length){await SB.from(m.tb).delete().in('id',toDel)}const sig=_lastSig[k]||new Map();const nsig=new Map();const changed=[];for(const o of arr){const row=m.out(o);const s=JSON.stringify(row);nsig.set(o.id,s);if(sig.get(o.id)!==s)changed.push(row)}if(changed.length){for(let i=0;i<changed.length;i+=500){await SB.from(m.tb).upsert(changed.slice(i,i+500),{onConflict:'id'})}}_lastSig[k]=nsig;_lastSnap[k]=cur}}catch(e){console.warn('dbSync err:',e)}_syncing=false;if(_syncDirty)setTimeout(dbSync,200)})()}
 function load(){try{const r=localStorage.getItem(LS);if(!r)return JSON.parse(JSON.stringify(DEF));const p=JSON.parse(r);for(const k in DEF)if(!(k in p))p[k]=JSON.parse(JSON.stringify(DEF[k]));return p}catch{return JSON.parse(JSON.stringify(DEF))}}
 function sv(){try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){try{const slim={...S,audit:[],notif:(S.notif||[]).slice(0,10),conversaciones:(S.conversaciones||[]).map(c=>({...c,mensajes:(c.mensajes||[]).slice(-80)}))};localStorage.setItem(LS,JSON.stringify(slim))}catch(e2){try{const min={...S,audit:[],notif:[],conversaciones:(S.conversaciones||[]).map(c=>({...c,mensajes:(c.mensajes||[]).slice(-20)}))};localStorage.setItem(LS,JSON.stringify(min))}catch{}}}if(_dbReady&&!_applyingRemote){clearTimeout(_syncT);_syncT=setTimeout(dbSync,600)}}
-async function bootstrap(){const ok=await dbLoad();if(!ok){S=norm(load())}else{S.sesion=load().sesion||{uid:null};S.ui=load().ui||DEF.ui;for(const k in DEF)if(!(k in S))S[k]=JSON.parse(JSON.stringify(DEF[k]));S=norm(S)}const u=uA();if(u){iniA()}else{mLanding()}}
+function paintUI(){const u=uA();if(u){iniA()}else{mLanding()}if(_promovido){_promovido=false;sv()}}
+async function bootstrap(){
+ /* 1) Pintamos primero con lo guardado en el equipo: la página siempre se ve,
+       aunque la nube esté caída o lenta. */
+ S=norm(load());
+ try{paintUI()}catch(e){console.error('Error al pintar la pantalla inicial:',e)}
+ /* 2) Después traemos la nube en segundo plano y volvemos a pintar. */
+ let ok=false;
+ try{ok=await pTimeout(dbLoad(),DB_TIMEOUT+5000,'bootstrap')}catch(e){console.warn('bootstrap:',e.message);_dbReady=false;SB=null}
+ if(!ok)return;
+ const lc=load();
+ S.sesion=lc.sesion||{uid:null};
+ S.ui=lc.ui||JSON.parse(JSON.stringify(DEF.ui));
+ for(const k in DEF)if(!(k in S))S[k]=JSON.parse(JSON.stringify(DEF[k]));
+ S=norm(S);
+ try{paintUI()}catch(e){console.error('Error al pintar tras cargar la nube:',e)}
+}
 function fG(n){if(!n)return'₲ 0';if(n>=1e9)return'₲ '+(n/1e9).toFixed(2)+' MM';if(n>=1e6)return'₲ '+(n/1e6).toFixed(1)+' M';if(n>=1e3)return'₲ '+Math.round(n/1e3)+' K';return'₲ '+n.toLocaleString('es-PY')}
 function fGF(n){return'₲ '+(n||0).toLocaleString('es-PY')}
 function pN(s){if(typeof s==='number')return s;return parseInt(String(s||'').replace(/[^\d]/g,''))||0}
@@ -936,7 +984,7 @@ f.innerHTML=`<div class="fd"><label>Nombre completo</label><input id="rN" placeh
 <div class="fd"><label>Contraseña</label><input id="rP" type="password" placeholder="Mínimo 4 caracteres"></div>
 <div class="fd"><label>Confirmar contraseña</label><input id="rP2" type="password" placeholder="Repetí la contraseña"></div>
 <button class="btn bo" onclick="dR()" style="width:100%;justify-content:center;margin-top:6px">Crear cuenta</button>
-${S.usuarios.length===0?'<div style="font-size:12px;color:var(--green);text-align:center;margin-top:14px">Este primer usuario será administrador.</div>':''}`;
+${S.usuarios.length===0?'<div style="font-size:12px;color:var(--green);text-align:center;margin-top:14px">Este primer usuario será el dueño del CRM.</div>':''}`;
 document.getElementById('aTit').innerHTML='Crear <em>cuenta nueva</em>';
 document.getElementById('aSub').textContent='Completá los datos para registrarte.';
 }
@@ -952,8 +1000,8 @@ if(p!==p2){tst('Las contraseñas no coinciden');return}
 if(!/^[^@]+@[^@]+\.[^@]+$/.test(m)){tst('Correo inválido');return}
 if(S.usuarios.some(u=>u.correo.toLowerCase()===m.toLowerCase())){tst('Ya existe ese correo');return}
 const prm={};const e0=S.usuarios.length===0;PERMS.forEach(x=>prm[x]=e0);
-const u={id:uid(),nombre:n,correo:m,telefono:'',passHash:hs(p),rol:e0?'admin':'',permisos:prm,creado:nI(),activo:true};
-S.usuarios.unshift(u);S.sesion.uid=u.id;log('Creó','Usuario',n+(e0?' (primer administrador)':' (registro)'),null,{nombre:n,correo:m,rol:e0?'admin':'sin rol'});sv();tst(e0?'¡Cuenta creada · sos administrador!':'Cuenta creada');iniA();
+const u={id:uid(),nombre:n,correo:m,telefono:'',passHash:hs(p),rol:e0?'owner':'',permisos:prm,bienvenida:{activo:false,texto:''},creado:nI(),activo:true};
+S.usuarios.unshift(u);S.sesion.uid=u.id;log('Creó','Usuario',n+(e0?' (dueño)':' (registro)'),null,{nombre:n,correo:m,rol:e0?'dueño':'sin rol'});sv();tst(e0?'¡Cuenta creada · sos el dueño!':'Cuenta creada');iniA();
 }
 function dL(){
 const i=document.getElementById('aU').value.trim().toLowerCase();
@@ -996,8 +1044,10 @@ function closeAuth(){if(uA())return;document.getElementById('auth').classList.re
 /* NAV */
 function go(v){
 if(!canSee(v)){tst('Sin permiso');return}
+const _sec=document.getElementById('v-'+v);
+if(!_sec){console.warn('go: no existe la sección v-'+v);return}
 document.querySelectorAll('.v').forEach(s=>s.classList.remove('on'));
-document.getElementById('v-'+v).classList.add('on');
+_sec.classList.add('on');
 document.querySelectorAll('.sb .ni').forEach(b=>b.classList.toggle('act',b.dataset.v===v));
 const ct=document.getElementById('ct');
 if(v==='wazzup'){ct.classList.add('np');ct.scrollTop=0}else{ct.classList.remove('np');ct.scrollTop=0}
@@ -1321,7 +1371,13 @@ function openSim(){mCtx={type:'simular'};document.getElementById('mT').innerHTML
 function openWC(){
   mCtx={type:'waconfig'};
   const qrArea=(!_waOn&&(WA_SERVER||S.config.serverUrl||'').trim())
-    ?`<div style="text-align:center;padding:6px 0"><iframe src="${esc((WA_SERVER||S.config.serverUrl).trim())}/qr" style="width:100%;height:430px;border:1px solid var(--border);border-radius:14px;background:#fff" title="Código QR WhatsApp"></iframe><p style="font-size:11px;color:var(--txt3);margin-top:6px"><a href="${esc((WA_SERVER||S.config.serverUrl).trim())}/qr" target="_blank" rel="noopener" style="color:var(--wa);font-weight:600">Abrir el QR en pantalla completa ↗</a></p></div>`
+    ?(()=>{const _u=esc((WA_SERVER||S.config.serverUrl).trim());
+      /* Si el servidor ya nos mandó el QR por WebSocket lo dibujamos directo:
+         así funciona aunque el servidor no permita mostrarse dentro de un iframe. */
+      const _img=(typeof _wsQr==='string'&&/^data:image\//.test(_wsQr))
+        ?`<img src="${esc(_wsQr)}" alt="Código QR de WhatsApp" style="width:100%;max-width:320px;border-radius:14px;background:#fff;padding:10px">`
+        :`<iframe src="${_u}/qr" style="width:100%;height:430px;border:1px solid var(--border);border-radius:14px;background:#fff" title="Código QR WhatsApp"></iframe>`;
+      return `<div style="text-align:center;padding:6px 0">${_img}<p style="font-size:11px;color:var(--txt3);margin-top:8px">¿No ves el código?</p><a href="${_u}/qr" target="_blank" rel="noopener" style="display:inline-block;margin-top:6px;padding:9px 14px;border:1px solid var(--wa);border-radius:12px;color:var(--wa);font-weight:600;font-size:13px;text-decoration:none">Abrir el QR en otra pestaña ↗</a></div>`})()
     :_waOn
     ?`<div style="display:flex;align-items:center;gap:10px;padding:12px 14px;background:rgba(37,211,102,.1);border:1px solid rgba(37,211,102,.35);border-radius:12px;margin-bottom:4px"><svg width="20" height="20" viewBox="0 0 24 24" fill="var(--wa)"><path d="M17.5 14.4c-.3-.1-1.8-.9-2-1-.3-.1-.5-.1-.7.1-.2.3-.8 1-.9 1.2-.2.2-.3.2-.6.1-.3-.1-1.3-.5-2.4-1.5-.9-.8-1.5-1.8-1.7-2.1-.2-.3 0-.5.1-.6.1-.1.3-.3.4-.5.1-.2.2-.3.3-.5.1-.2 0-.4 0-.5-.1-.1-.7-1.6-.9-2.2-.2-.6-.5-.5-.7-.5h-.6c-.2 0-.5.1-.8.4-.3.3-1 1-1 2.5s1.1 2.9 1.2 3.1c.1.2 2.1 3.2 5.1 4.5.7.3 1.3.5 1.7.6.7.2 1.4.2 1.9.1.6-.1 1.8-.7 2-1.4.2-.7.2-1.3.2-1.4-.1-.1-.3-.2-.6-.3zM12 2C6.5 2 2 6.5 2 12c0 1.8.5 3.5 1.3 5L2 22l5.2-1.4c1.4.8 3.1 1.3 4.8 1.3 5.5 0 10-4.5 10-10S17.5 2 12 2z"/></svg><div><div style="color:#fff;font-weight:500;font-size:13px">Conectado · ${esc(_waPhone)}</div><div style="font-size:11px;color:var(--txt3)">WhatsApp Web activo</div></div></div>`
     :`<div style="padding:12px 14px;background:var(--panel);border:1px solid var(--border);border-radius:12px;font-size:12px;color:var(--txt3);margin-bottom:4px">Guardá la URL y la clave → el QR aparece acá automáticamente.</div>`;
@@ -1336,8 +1392,8 @@ ${_waOn?`<button type="button" style="width:100%;padding:10px;margin-top:4px;bac
   document.getElementById('ovl').classList.add('on');
 }
 function logoutWA(){
-  const url=(S.config.serverUrl||'').trim();
-  if(url) fetch(url+'/api/logout',{method:'POST',headers:{'x-api-key':S.config.apiKey||''}}).catch(()=>{});
+  const url=(WA_SERVER||S.config.serverUrl||'').trim();
+  if(url) fetch(url+'/api/logout',{method:'POST',headers:{'x-api-key':S.config.apiKey||'','ngrok-skip-browser-warning':'true'}}).catch(()=>{});
   _waOn=false;_waPhone='';_wsQr=null;
   if(_ws){try{_ws.close()}catch{}_ws=null}
   rWS();cM();tst('WhatsApp desvinculado');
@@ -1499,7 +1555,22 @@ h+='</tbody></table></div>';w.innerHTML=h}
 
 function rA(){rVF();rRg();rAd();rVn();rCli();rLd();rOp();rD();rN();rSP();rWS();rCv();rAC();rInv();rProv();rEst();rMsg();rAdm();rAud();rBienv();updBvDot();applyNav()}
 
-bootstrap();
+/* Red de seguridad: si por cualquier motivo la pantalla quedó en blanco,
+   la mostramos igual en modo local en vez de dejar la página vacía. */
+function rescatePantalla(motivo){
+ const app=document.getElementById('app');
+ if(!app||app.style.display!=='none')return;
+ if(document.getElementById('auth')?.classList.contains('on'))return;
+ console.warn('Rescate de pantalla:',motivo);
+ try{S=norm(load());paintUI()}
+ catch(e){
+  console.error('Rescate falló:',e);
+  document.body.insertAdjacentHTML('beforeend','<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;font:15px Inter,system-ui,sans-serif;background:#fff;color:#333;z-index:9999">No pudimos cargar el CRM.<br>Recargá la página (Ctrl+F5). Si sigue igual, revisá tu conexión.</div>')
+ }
+}
+window.addEventListener('error',e=>rescatePantalla(e.message));
+window.addEventListener('unhandledrejection',e=>rescatePantalla(e.reason&&e.reason.message||'promesa rechazada'));
+setTimeout(()=>rescatePantalla('demoró demasiado'),9000);
 
 /* ── WHATSAPP WEBSOCKET CLIENT ─────────────────────────── */
 let _ws=null,_waOn=false,_waPhone='',_wsQr=null,_wsRetry=null;
@@ -1540,6 +1611,10 @@ function initWS(){
 }
 
 setTimeout(initWS,800);
+
+/* Arrancamos al final, con todas las variables del archivo ya inicializadas:
+   si se llama antes, rWS() lee _waOn y rompe el primer dibujado. */
+bootstrap();
 </script>
 </body>
 </html>
