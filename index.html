@@ -1372,12 +1372,11 @@ function openWC(){
   mCtx={type:'waconfig'};
   const qrArea=(!_waOn&&(WA_SERVER||S.config.serverUrl||'').trim())
     ?(()=>{const _u=esc((WA_SERVER||S.config.serverUrl).trim());
-      /* Si el servidor ya nos mandó el QR por WebSocket lo dibujamos directo:
-         así funciona aunque el servidor no permita mostrarse dentro de un iframe. */
-      const _img=(typeof _wsQr==='string'&&/^data:image\//.test(_wsQr))
-        ?`<img src="${esc(_wsQr)}" alt="Código QR de WhatsApp" style="width:100%;max-width:320px;border-radius:14px;background:#fff;padding:10px">`
-        :`<iframe src="${_u}/qr" style="width:100%;height:430px;border:1px solid var(--border);border-radius:14px;background:#fff" title="Código QR WhatsApp"></iframe>`;
-      return `<div style="text-align:center;padding:6px 0">${_img}<p style="font-size:11px;color:var(--txt3);margin-top:8px">¿No ves el código?</p><a href="${_u}/qr" target="_blank" rel="noopener" style="display:inline-block;margin-top:6px;padding:9px 14px;border:1px solid var(--wa);border-radius:12px;color:var(--wa);font-weight:600;font-size:13px;text-decoration:none">Abrir el QR en otra pestaña ↗</a></div>`})()
+      /* El código lo dibujamos nosotros dentro de #waQrBox con lo que manda el
+         servidor por WebSocket. Antes usábamos un iframe al servidor: cada vez
+         que llegaba un código nuevo el iframe volvía a empezar de cero y se
+         quedaba cargando para siempre. */
+      return `<div style="text-align:center;padding:6px 0"><div id="waQrBox" style="min-height:300px;display:flex;flex-direction:column;align-items:center;justify-content:center"></div><p style="font-size:11px;color:var(--txt3);margin-top:8px">Abrí WhatsApp en tu teléfono → Dispositivos vinculados → Vincular un dispositivo.</p><a href="${_u}/qr" target="_blank" rel="noopener" style="display:inline-block;margin-top:6px;padding:9px 14px;border:1px solid var(--wa);border-radius:12px;color:var(--wa);font-weight:600;font-size:13px;text-decoration:none">Abrir el QR en otra pestaña ↗</a></div>`})()
     :_waOn
     ?`<div style="display:flex;align-items:center;gap:10px;padding:12px 14px;background:rgba(37,211,102,.1);border:1px solid rgba(37,211,102,.35);border-radius:12px;margin-bottom:4px"><svg width="20" height="20" viewBox="0 0 24 24" fill="var(--wa)"><path d="M17.5 14.4c-.3-.1-1.8-.9-2-1-.3-.1-.5-.1-.7.1-.2.3-.8 1-.9 1.2-.2.2-.3.2-.6.1-.3-.1-1.3-.5-2.4-1.5-.9-.8-1.5-1.8-1.7-2.1-.2-.3 0-.5.1-.6.1-.1.3-.3.4-.5.1-.2.2-.3.3-.5.1-.2 0-.4 0-.5-.1-.1-.7-1.6-.9-2.2-.2-.6-.5-.5-.7-.5h-.6c-.2 0-.5.1-.8.4-.3.3-1 1-1 2.5s1.1 2.9 1.2 3.1c.1.2 2.1 3.2 5.1 4.5.7.3 1.3.5 1.7.6.7.2 1.4.2 1.9.1.6-.1 1.8-.7 2-1.4.2-.7.2-1.3.2-1.4-.1-.1-.3-.2-.6-.3zM12 2C6.5 2 2 6.5 2 12c0 1.8.5 3.5 1.3 5L2 22l5.2-1.4c1.4.8 3.1 1.3 4.8 1.3 5.5 0 10-4.5 10-10S17.5 2 12 2z"/></svg><div><div style="color:#fff;font-weight:500;font-size:13px">Conectado · ${esc(_waPhone)}</div><div style="font-size:11px;color:var(--txt3)">WhatsApp Web activo</div></div></div>`
     :`<div style="padding:12px 14px;background:var(--panel);border:1px solid var(--border);border-radius:12px;font-size:12px;color:var(--txt3);margin-bottom:4px">Guardá la URL y la clave → el QR aparece acá automáticamente.</div>`;
@@ -1389,7 +1388,55 @@ function openWC(){
 <div class="fd"><label>Distribución de mensajes</label><select data-k="dist"><option value="aleatoria" ${S.config.dist==='aleatoria'?'selected':''}>Aleatoria</option><option value="equitativa" ${S.config.dist==='equitativa'?'selected':''}>Equitativa</option></select></div>
 
 ${_waOn?`<button type="button" style="width:100%;padding:10px;margin-top:4px;background:rgba(255,92,92,.1);border:1px solid rgba(255,92,92,.3);border-radius:12px;color:var(--red);cursor:pointer;font-family:inherit;font-size:13px" onclick="logoutWA()">Desvincular WhatsApp</button>`:''}`;
+  pintarQR();
   document.getElementById('ovl').classList.add('on');
+}
+
+/* ── DIBUJO DEL CÓDIGO QR ───────────────────────────────────
+   El servidor puede mandar el QR de dos formas: como imagen ya lista
+   (data:image/...) o como el texto crudo de WhatsApp. Para el segundo caso
+   cargamos una librería chica que lo convierte en imagen acá mismo. */
+let _qrLibP=null,_qrPintado='';
+function cargarQRLib(){
+  if(window.QRCode&&window.QRCode.toDataURL)return Promise.resolve(true);
+  if(_qrLibP)return _qrLibP;
+  _qrLibP=new Promise(res=>{
+    const s=document.createElement('script');
+    s.src='https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js';
+    s.onload=()=>res(!!(window.QRCode&&window.QRCode.toDataURL));
+    s.onerror=()=>res(false);
+    document.head.appendChild(s);
+  });
+  return _qrLibP;
+}
+function _qrMsg(t){
+  const box=document.getElementById('waQrBox');
+  if(box)box.innerHTML=`<div style="font-size:12px;color:var(--txt3);padding:24px 12px;line-height:1.6">${esc(t)}</div>`;
+}
+function _qrImg(src){
+  const box=document.getElementById('waQrBox');if(!box)return;
+  let img=box.querySelector('img.waqr');
+  if(!img){
+    box.innerHTML='<img class="waqr" alt="Código QR de WhatsApp" style="width:100%;max-width:300px;border-radius:14px;background:#fff;padding:10px">';
+    img=box.querySelector('img.waqr');
+  }
+  img.src=src; /* sólo cambiamos la imagen: así no parpadea al actualizarse */
+}
+function pintarQR(){
+  const box=document.getElementById('waQrBox');
+  if(!box)return;
+  const val=typeof _wsQr==='string'?_wsQr:'';
+  if(!val){_qrPintado='';_qrMsg('Esperando el código del servidor…');return}
+  if(val===_qrPintado&&box.querySelector('img.waqr'))return;
+  if(/^data:image\//.test(val)){_qrPintado=val;_qrImg(val);return}
+  cargarQRLib().then(ok=>{
+    if(_wsQr!==val)return; /* mientras cargaba llegó uno más nuevo */
+    if(!ok){_qrMsg('No pudimos dibujar el código acá. Usá el botón "Abrir el QR en otra pestaña".');return}
+    window.QRCode.toDataURL(val,{width:300,margin:1},(err,url)=>{
+      if(err||_wsQr!==val)return;
+      _qrPintado=val;_qrImg(url);
+    });
+  });
 }
 function logoutWA(){
   const url=(WA_SERVER||S.config.serverUrl||'').trim();
@@ -1573,7 +1620,7 @@ window.addEventListener('unhandledrejection',e=>rescatePantalla(e.reason&&e.reas
 setTimeout(()=>rescatePantalla('demoró demasiado'),9000);
 
 /* ── WHATSAPP WEBSOCKET CLIENT ─────────────────────────── */
-let _ws=null,_waOn=false,_waPhone='',_wsQr=null,_wsRetry=null;
+let _ws=null,_waOn=false,_waPhone='',_wsQr=null,_wsRetry=null,_wsPing=null;
 
 function initWS(){
   clearTimeout(_wsRetry);
@@ -1582,9 +1629,18 @@ function initWS(){
   const wsUrl=url.replace(/^https/,'wss').replace(/^http/,'ws');
   try{
     _ws=new WebSocket(wsUrl);
-    _ws.onopen=()=>{clearTimeout(_wsRetry);rWS()};
+    _ws.onopen=()=>{
+      clearTimeout(_wsRetry);
+      /* Latido: sin tráfico, el hosting corta la conexión al minuto y al
+         reconectar el servidor manda otro QR. Eso hacía que el código se
+         estuviera "actualizando" sin parar. */
+      clearInterval(_wsPing);
+      _wsPing=setInterval(()=>{try{if(_ws&&_ws.readyState===1)_ws.send(JSON.stringify({type:'ping'}))}catch{}},25000);
+      rWS();
+    };
     _ws.onclose=()=>{
       _ws=null;
+      clearInterval(_wsPing);
       if(!_waOn)rWS();
       _wsRetry=setTimeout(initWS,6000);
     };
@@ -1594,7 +1650,11 @@ function initWS(){
       if(d.type==='pong')return;
       if(d.type==='qr'){
         _wsQr=d.qr;_waOn=false;rWS();
-        if(document.getElementById('ovl').classList.contains('on')&&mCtx?.type==='waconfig')openWC();
+        /* Sólo repintamos el código, no toda la ventana: si rehacemos la
+           ventana entera el QR arranca de cero cada vez y nunca termina. */
+        if(document.getElementById('ovl').classList.contains('on')&&mCtx?.type==='waconfig'){
+          if(document.getElementById('waQrBox'))pintarQR();else openWC();
+        }
       }
       if(d.type==='connected'){
         _waOn=true;_waPhone=d.phone||'';_wsQr=null;rWS();tst('WhatsApp conectado ✓');
