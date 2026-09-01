@@ -656,7 +656,7 @@ select option{background:#1a1a1e}
 <div class="tg">Notificar mensajes nuevos<div class="sw on" onclick="this.classList.toggle('on')"></div></div>
 <div class="tg">Notificar nuevos leads<div class="sw on" onclick="this.classList.toggle('on')"></div></div>
 <div class="tg">Notificar ventas<div class="sw on" onclick="this.classList.toggle('on')"></div></div>
-<div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border)"><button class="btn bg sm" onclick="cfm('¿Borrar todos los datos del sistema? Esta acción no se puede deshacer.',()=>{localStorage.clear();location.reload()},'Borrar todo')" style="color:var(--red);border-color:rgba(255,92,92,.3)">Reiniciar sistema</button></div>
+<div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border)"><button class="btn bg sm" onclick="resetLocal()" style="color:var(--red);border-color:rgba(255,92,92,.3)">Reiniciar sistema</button></div>
 </div>
 </div>
 </section>
@@ -788,18 +788,21 @@ function norm(s){
 (s.conversaciones||[]).forEach(c=>{if(!c.tipo)c.tipo='cliente';if(c.respondida===undefined)c.respondida=(c.mensajes||[]).some(m=>m.de==='vendedor'&&!m.auto)});
 if(!s.proveedores)s.proveedores=[];if(!s.productos)s.productos=[];
 if(!s.ui)s.ui={};if(s.ui.viewAs===undefined)s.ui.viewAs=null;if(!s.ui.wzTipo)s.ui.wzTipo='cliente';
-/* El rol "dueño" se usa en todo el código pero nunca se asignaba a nadie, así que
-   quedaban ocultos el QR, el botón de borrar chats y los paneles de administración.
-   Si no hay dueño, asciende al usuario más antiguo (el que instaló el CRM). */
-const _us=s.usuarios||[];
-if(_us.length&&!_us.some(u=>u.rol==='owner')){
- const _ord=[..._us].sort((a,b)=>String(a.creado||'9999').localeCompare(String(b.creado||'9999')));
- const _d=_ord.find(u=>u.rol==='admin')||_ord[0];
- if(_d){_d.rol='owner';if(!_d.permisos)_d.permisos={};PERMS.forEach(p=>_d.permisos[p]=true);_d.activo=true;_promovido=true;console.warn('Sin dueño: se asignó el rol a '+_d.nombre)}
+/* El rol "dueño" se usa en todo el código pero nunca se asignaba a nadie.
+   Solo se asciende cuando ya sabemos qué hay en la nube (o cuando la nube
+   confirmó que no responde), para que dos equipos no elijan dueños distintos. */
+if(_puedePromover){
+ const _us=s.usuarios||[];
+ if(_us.length&&!_us.some(u=>u.rol==='owner')){
+  const _ord=[..._us].sort((a,b)=>String(a.creado||'9999').localeCompare(String(b.creado||'9999')));
+  const _d=_ord.find(u=>u.rol==='admin')||_ord[0];
+  if(_d){_d.rol='owner';if(!_d.permisos)_d.permisos={};PERMS.forEach(p=>_d.permisos[p]=true);_d.activo=true;_promovido=true;console.warn('Sin dueño: se asignó el rol a '+_d.nombre)}
+ }
 }
 return s;
 }
 let _promovido=false;
+let _puedePromover=false;
 let S=JSON.parse(JSON.stringify(DEF));
 const SB_URL='https://mteygebgjontulocpbys.supabase.co';
 const SB_KEY='sb_publishable_dXRY4OyK6b0stzFwwXZ6VA_marQhSF1';
@@ -818,8 +821,8 @@ const DB_MAP={
   out:o=>({id:o.id,titulo:o.t||'',cliente:o.c||'',monto:Number(o.m)||0,etapa:Number(o.e)||0,vendedor_id:o.vendedorId||null,fecha_seguimiento:o.fechaSeguimiento||'',creado:o.creado}),
   in:r=>({id:r.id,t:r.titulo,c:r.cliente||'',m:Number(r.monto)||0,e:Number(r.etapa)||0,vendedorId:r.vendedor_id||'',fechaSeguimiento:r.fecha_seguimiento||'',creado:r.creado})},
  conversaciones:{tb:'conversaciones',pk:'id',
-  out:o=>({id:o.id,telefono:o.telefono||'',contacto_nombre:o.contactoNombre||'',tipo:o.tipo||'cliente',lead_id:o.leadId||null,vendedor_id:o.vendedorId||null,mensajes:(o.mensajes||[]).map(m=>({...m,adj:m.adj?{...m.adj,attId:undefined,data:undefined}:undefined})),respondida:!!o.respondida,creado:o.creado,actualizado:o.actualizado||o.creado}),
-  in:r=>({id:r.id,telefono:r.telefono||'',contactoNombre:r.contacto_nombre||'',tipo:r.tipo||'cliente',leadId:r.lead_id||null,vendedorId:r.vendedor_id||'',mensajes:r.mensajes||[],respondida:!!r.respondida,creado:r.creado,actualizado:r.actualizado})},
+  out:o=>({id:o.id,telefono:o.telefono||'',contacto_nombre:o.contactoNombre||'',tipo:o.tipo||'cliente',lead_id:o.leadId||null,vendedor_id:o.vendedorId||null,mensajes:(o.mensajes||[]).map(m=>{const c={...m};if(c.adj){c.adj={...c.adj};delete c.adj.attId;delete c.adj.data}return c}),respondida:!!o.respondida,creado:o.creado,actualizado:o.ultimaActividad||o.actualizado||o.creado}),
+  in:r=>({id:r.id,telefono:r.telefono||'',contactoNombre:r.contacto_nombre||'',tipo:r.tipo||'cliente',leadId:r.lead_id||null,vendedorId:r.vendedor_id||'',mensajes:r.mensajes||[],respondida:!!r.respondida,creado:r.creado,actualizado:r.actualizado||r.creado,ultimaActividad:r.actualizado||r.creado,sinLeer:0})},
  productos:{tb:'productos',pk:'id',
   out:o=>({id:o.id,nombre:o.nombre,precio:Number(o.precio)||0,creado:o.creado}),
   in:r=>({id:r.id,nombre:r.nombre,precio:Number(r.precio)||0,creado:r.creado})},
@@ -830,100 +833,409 @@ const DB_MAP={
   out:o=>({id:o.id,titulo:o.t||'',cliente:o.cliente||'',fecha:o.fecha||'',opp_id:o.oppId||null,hecho:!!o.hecho}),
   in:r=>({id:r.id,t:r.titulo,cliente:r.cliente||'',fecha:r.fecha||'',oppId:r.opp_id,hecho:!!r.hecho})},
  notif:{tb:'notificaciones',pk:'id',
-  out:o=>({id:o.id,tipo:o.tipo||'',titulo:o.titulo||'',detalle:o.detalle||'',leido:false,creado:o.creado||new Date().toISOString()}),
-  in:r=>({id:r.id,tipo:r.tipo,titulo:r.titulo,detalle:r.detalle,creado:r.creado})},
+  out:o=>({id:o.id,tipo:o.tipo||'',titulo:o.titulo||'',detalle:o.detalle||'',leido:!!o.leido,creado:o.creado}),
+  in:r=>({id:r.id,tipo:r.tipo,titulo:r.titulo,detalle:r.detalle,leido:!!r.leido,creado:r.creado})},
  audit:{tb:'auditoria',pk:'id',
   out:o=>({id:o.id,ts:o.ts,user_id:o.uid||null,user_name:o.userName||'',user_rol:o.userRol||'',accion:o.accion||'',entidad:o.entidad||'',detalle:o.detalle||'',antes:o.antes,despues:o.despues}),
   in:r=>({id:r.id,ts:r.ts,uid:r.user_id,userName:r.user_name||'',userRol:r.user_rol||'',accion:r.accion,entidad:r.entidad,detalle:r.detalle||'',antes:r.antes,despues:r.despues})}
 };
-let _lastSnap={};let _lastSig={};
-function snapIds(k){return new Set((S[k]||[]).map(x=>x.id))}
-function takeSnap(){_lastSnap={};_lastSig={};Object.keys(DB_MAP).forEach(k=>{const m=DB_MAP[k];_lastSnap[k]=snapIds(k);const sm=new Map();(S[k]||[]).forEach(o=>{try{sm.set(o.id,JSON.stringify(m.out(o)))}catch{}});_lastSig[k]=sm})}
+const DB_KEYS=Object.keys(DB_MAP);
+/* Tablas que se leen recortadas de la nube: el recorte es solo para mostrar,
+   nunca puede provocar borrados en el servidor. */
+const CAP={audit:2000,notif:20};
+
+/* ------------------------------------------------------------------
+   COLA DE CAMBIOS PENDIENTES
+   Todo lo que se crea, edita o borra en este equipo queda anotado acá
+   hasta que el servidor confirme que lo guardó. Se guarda aparte del
+   estado, así sobrevive a un cierre del navegador y se envía al volver.
+   ------------------------------------------------------------------ */
+const LS_PEND=LS+'_pend';
+let PEND={up:{},del:{}};
+function pendLoad(){try{const r=localStorage.getItem(LS_PEND);if(!r)return{up:{},del:{}};const p=JSON.parse(r);const o={up:{},del:{}};DB_KEYS.forEach(k=>{o.up[k]=Array.isArray(p.up&&p.up[k])?p.up[k]:[];o.del[k]=Array.isArray(p.del&&p.del[k])?p.del[k]:[]});o.cfg=!!p.cfg;return o}catch{return{up:{},del:{}}}}
+function pendSave(){try{localStorage.setItem(LS_PEND,JSON.stringify(PEND))}catch{}}
+function pendSet(k,which){return new Set(((PEND[which]||{})[k])||[])}
+function pendWrite(k,which,set){if(!PEND[which])PEND[which]={};PEND[which][k]=[...set]}
+function pendCount(){let n=PEND.cfg?1:0;DB_KEYS.forEach(k=>{n+=((PEND.up||{})[k]||[]).length+((PEND.del||{})[k]||[]).length});return n}
+function pendClearAll(){PEND={up:{},del:{}};DB_KEYS.forEach(k=>{PEND.up[k]=[];PEND.del[k]=[]});PEND.cfg=false;pendSave()}
+
+/* Firma de referencia: lo último que sabemos que está guardado en la nube. */
+let _baseSig={};let _cfgSig='';
+function rowSig(k,o){try{return JSON.stringify(DB_MAP[k].out(o))}catch{return'?'}}
+function cfgRow(){return{id:'main',mi_wa:S.config.miWa||'',auto_lead:!!S.config.autoLead,distribucion:S.config.dist||'aleatoria',api_key:S.config.apiKey||'',api_prov:S.config.apiProv||'',api_on:!!S.config.apiOn}}
+function setBaseline(){_baseSig={};DB_KEYS.forEach(k=>{const m=new Map();(S[k]||[]).forEach(o=>m.set(o.id,rowSig(k,o)));_baseSig[k]=m});_cfgSig=JSON.stringify(cfgRow())}
+
+/* Compara el estado actual contra la referencia y anota lo que cambió.
+   Los recortes locales (notificaciones, historial) NO generan borrados. */
+function detectChanges(){
+ let hay=false;
+ DB_KEYS.forEach(k=>{
+  const base=_baseSig[k]||new Map();
+  const up=pendSet(k,'up');const del=pendSet(k,'del');
+  const vivos=new Set();
+  (S[k]||[]).forEach(o=>{
+   vivos.add(o.id);
+   const s=rowSig(k,o);
+   if(base.get(o.id)!==s){up.add(o.id);del.delete(o.id);hay=true}
+  });
+  if(!CAP[k]){
+   base.forEach((_,id)=>{if(!vivos.has(id)){del.add(id);up.delete(id);hay=true}});
+  }else{
+   /* En tablas recortadas solo se borra lo que el usuario borró a propósito. */
+   base.forEach((_,id)=>{if(!vivos.has(id)){base.delete(id)}});
+  }
+  pendWrite(k,'up',up);pendWrite(k,'del',del);
+ });
+ const cs=JSON.stringify(cfgRow());
+ if(cs!==_cfgSig){PEND.cfg=true;hay=true}
+ if(hay)pendSave();
+ return hay;
+}
+/* Borrado explícito: lo llaman las pantallas que eliminan de verdad. */
+function markDeleted(k,ids){if(!DB_MAP[k])return;const del=pendSet(k,'del');const up=pendSet(k,'up');[].concat(ids).forEach(id=>{if(!id)return;del.add(id);up.delete(id);if(_baseSig[k])_baseSig[k].delete(id)});pendWrite(k,'del',del);pendWrite(k,'up',up);pendSave()}
+
 const DB_TIMEOUT=15000;
 function pTimeout(pr,ms,label){return Promise.race([Promise.resolve(pr),new Promise((_,rj)=>setTimeout(()=>rj(new Error('tiempo agotado ('+label+')')),ms))])}
-async function dbLoad(){
- if(!window.supabase){console.warn('supabase-js no cargó: se sigue en modo local');return false}
+
+/* ------------------------------------------------------------------
+   ESTADO DE SINCRONIZACIÓN VISIBLE
+   El usuario tiene que poder ver si lo que hace se está guardando en la
+   nube o si quedó solo en este equipo.
+   ------------------------------------------------------------------ */
+let _syncState='cargando';let _syncMsg='';
+function setSync(st,msg){_syncState=st;_syncMsg=msg||'';paintSync()}
+function paintSync(){
+ let el=document.getElementById('syncBadge');
+ if(!el){el=document.createElement('div');el.id='syncBadge';el.onclick=()=>{if(_syncState==='local'||_syncState==='error')reconectar(true)};document.body.appendChild(el)}
+ const p=pendCount();
+ const map={
+  cargando:['#8a8f98','Conectando con la nube…'],
+  ok:['#1e9e5a','Todo guardado en la nube'],
+  guardando:['#c98a00','Guardando '+p+' cambio'+(p===1?'':'s')+'…'],
+  local:['#d14343','Sin conexión — '+p+' cambio'+(p===1?'':'s')+' sin subir. Tocá para reintentar'],
+  error:['#d14343',(_syncMsg||'Error al guardar')+' — tocá para reintentar']
+ };
+ const[c,t]=map[_syncState]||map.cargando;
+ el.textContent=t;
+ el.setAttribute('style','position:fixed;left:12px;bottom:12px;z-index:9999;font:600 11px/1.2 system-ui,-apple-system,Segoe UI,sans-serif;color:#fff;background:'+c+';padding:7px 11px;border-radius:999px;box-shadow:0 2px 10px rgba(0,0,0,.28);cursor:'+((_syncState==='local'||_syncState==='error')?'pointer':'default')+';max-width:calc(100vw - 24px);opacity:'+(_syncState==='ok'?'.55':'1'));
+ el.style.display=(_syncState==='ok'&&p===0)?'none':'block';
+}
+
+/* ------------------------------------------------------------------
+   LECTURA DE LA NUBE
+   ------------------------------------------------------------------ */
+function ensureClient(){
+ if(SB)return true;
+ if(!window.supabase){console.warn('supabase-js no cargó');return false}
  try{SB=window.supabase.createClient(SB_URL,SB_KEY)}catch(e){console.warn('createClient falló:',e);SB=null;return false}
- const ks=Object.keys(DB_MAP);
- const res=await Promise.all(ks.map(async k=>{
-  const m=DB_MAP[k];
-  let q=SB.from(m.tb).select('*');
-  if(k==='audit')q=q.order('ts',{ascending:false}).limit(2000);
-  else if(k==='notif')q=q.order('creado',{ascending:false}).limit(20);
-  try{const{data,error}=await pTimeout(q,DB_TIMEOUT,m.tb);if(error){console.warn('dbLoad '+k+':',error.message);return null}return data||[]}
-  catch(e){console.warn('dbLoad '+k+':',e.message);return null}
- }));
- let ok=0;ks.forEach((k,i)=>{if(res[i]){S[k]=res[i].map(DB_MAP[k].in);ok++}});
- if(!ok){console.warn('dbLoad: ninguna tabla respondió, se sigue en modo local');SB=null;return false}
- try{const{data:cfg}=await pTimeout(SB.from('configuracion').select('*').eq('id','main').maybeSingle(),DB_TIMEOUT,'configuracion');
-  if(cfg)S.config={miWa:cfg.mi_wa||'',autoLead:cfg.auto_lead!==false,dist:cfg.distribucion||'aleatoria',apiKey:cfg.api_key||'',serverUrl:(S.config&&S.config.serverUrl)||'',apiProv:cfg.api_prov||'',apiOn:!!cfg.api_on}}
- catch(e){console.warn('dbLoad configuracion:',e.message)}
- _dbReady=true;takeSnap();
- try{dbSubscribe()}catch(e){console.warn('realtime falló:',e)}
  return true
 }
-let _rtCh=[],_renderT=null,_applyingRemote=false;
-function scheduleRender(){clearTimeout(_renderT);_renderT=setTimeout(()=>{try{rA()}catch{}},120)}
-function applyRemote(k,ev,row,old){const m=DB_MAP[k];_applyingRemote=true;try{if(ev==='DELETE'){const id=(old&&old.id)||(row&&row.id);if(id){S[k]=(S[k]||[]).filter(x=>x.id!==id);if(_lastSig[k])_lastSig[k].delete(id)}}else{const obj=m.in(row);if(!S[k])S[k]=[];const idx=S[k].findIndex(x=>x.id===obj.id);if(idx>=0)S[k][idx]=obj;else S[k].unshift(obj);if(_lastSig[k])try{_lastSig[k].set(obj.id,JSON.stringify(m.out(obj)))}catch{}}try{localStorage.setItem(LS,JSON.stringify(S))}catch{}if(_lastSnap[k]){if(ev==='DELETE'){const id=(old&&old.id)||(row&&row.id);if(id)_lastSnap[k].delete(id)}else _lastSnap[k].add(row.id)}}finally{_applyingRemote=false}scheduleRender()}
-function applyRemoteConfig(row){_applyingRemote=true;try{S.config={miWa:row.mi_wa||'',autoLead:row.auto_lead!==false,dist:row.distribucion||'aleatoria',apiKey:row.api_key||'',apiProv:row.api_prov||'',apiOn:!!row.api_on};try{localStorage.setItem(LS,JSON.stringify(S))}catch{}}finally{_applyingRemote=false}scheduleRender()}
-function dbSubscribe(){if(!SB){console.warn('❌ SB no inicializado');return}
- _rtCh.forEach(c=>{try{c.unsubscribe()}catch{}});_rtCh=[];
- console.log('🔄 Inicializando Realtime subscriptions...');
- const handler=(k,ev,row,old)=>{
-  const m=DB_MAP[k];console.log('📨 RT event:',k,ev,row?.id||old?.id);
-  
-  applyRemote(k,ev,row||{},old||{})
- };
- const cfgHandler=(row)=>{
-  console.log('📨 Config update');
-  
-  applyRemoteConfig(row)
- };
- for(const k of Object.keys(DB_MAP)){
+async function fetchAll(){
+ const res=await Promise.all(DB_KEYS.map(async k=>{
   const m=DB_MAP[k];
-  const sub=SB
-   .channel('public:'+m.tb)
-   .on('postgres_changes',{event:'INSERT',schema:'public',table:m.tb},(pl)=>{handler(k,'INSERT',pl.new,null)})
-   .on('postgres_changes',{event:'UPDATE',schema:'public',table:m.tb},(pl)=>{handler(k,'UPDATE',pl.new,pl.old)})
-   .on('postgres_changes',{event:'DELETE',schema:'public',table:m.tb},(pl)=>{handler(k,'DELETE',pl.old,pl.old)})
-   .subscribe((status)=>{
-    if(status==='SUBSCRIBED')console.log('✅ Realtime:',m.tb);
-    else if(status==='CLOSED')console.warn('⚠️ Realtime closed:',m.tb);
+  let q=SB.from(m.tb).select('*');
+  if(k==='audit')q=q.order('ts',{ascending:false}).limit(CAP.audit);
+  else if(k==='notif')q=q.order('creado',{ascending:false}).limit(CAP.notif);
+  try{const{data,error}=await pTimeout(q,DB_TIMEOUT,m.tb);if(error){console.warn('lectura '+k+':',error.message);return null}return data||[]}
+  catch(e){console.warn('lectura '+k+':',e.message);return null}
+ }));
+ /* Todo o nada: si alguna tabla falla no pisamos el estado con datos a medias. */
+ if(res.some(r=>r===null))return null;
+ const out={};DB_KEYS.forEach((k,i)=>{out[k]=res[i].map(DB_MAP[k].in)});
+ try{const{data:cfg,error}=await pTimeout(SB.from('configuracion').select('*').eq('id','main').maybeSingle(),DB_TIMEOUT,'configuracion');
+  if(!error&&cfg)out._cfg=cfg}
+ catch(e){console.warn('lectura configuracion:',e.message)}
+ return out
+}
+
+/* Mezcla lo que trajo la nube con lo que este equipo todavía no pudo subir.
+   Así nunca se pierde lo que se cargó mientras la nube estaba caída o lenta. */
+function mergeCloud(cloud){
+ DB_KEYS.forEach(k=>{
+  const up=pendSet(k,'up');const del=pendSet(k,'del');
+  const locales=new Map();(S[k]||[]).forEach(o=>locales.set(o.id,o));
+  const filas=cloud[k].filter(r=>!del.has(r.id));
+  const idsNube=new Set(filas.map(r=>r.id));
+  /* lo propio pendiente pisa a la nube y lo que la nube no tiene se conserva */
+  const fusion=filas.map(r=>{
+   const mio=locales.get(r.id);
+   if(up.has(r.id)&&mio)return mio;
+   if(k==='conversaciones'&&mio)r.sinLeer=mio.sinLeer||0;
+   return r});
+  up.forEach(id=>{if(!idsNube.has(id)&&locales.has(id))fusion.push(locales.get(id))});
+  if(k==='audit')fusion.sort((a,b)=>String(b.ts||'').localeCompare(String(a.ts||'')));
+  else if(k==='notif')fusion.sort((a,b)=>String(b.creado||'').localeCompare(String(a.creado||'')));
+  S[k]=fusion;
+ });
+ const c=cloud._cfg;
+ if(c&&!PEND.cfg){
+  S.config={miWa:c.mi_wa||'',autoLead:c.auto_lead!==false,dist:c.distribucion||'aleatoria',apiKey:c.api_key||(S.config&&S.config.apiKey)||'distrimega-2024',serverUrl:(S.config&&S.config.serverUrl)||'',apiProv:c.api_prov||'',apiOn:!!c.api_on};
+ }
+ /* La referencia es lo que vino de la nube; lo pendiente sigue pendiente. */
+ _baseSig={};
+ DB_KEYS.forEach(k=>{const m=new Map();cloud[k].forEach(r=>{if(!pendSet(k,'up').has(r.id))m.set(r.id,rowSig(k,r))});_baseSig[k]=m});
+ if(!PEND.cfg)_cfgSig=JSON.stringify(cfgRow());
+}
+
+/* Si la sesión guardada apunta a un usuario que ya no existe, intentamos
+   reengancharla por correo antes de mandar a la persona a la pantalla de login. */
+function fixSesion(prevUser){
+ if(!S.sesion)S.sesion={uid:null};
+ if(!S.sesion.uid)return;
+ if((S.usuarios||[]).some(u=>u.id===S.sesion.uid))return;
+ if(prevUser&&prevUser.correo){
+  const m=(S.usuarios||[]).find(u=>String(u.correo||'').toLowerCase()===String(prevUser.correo).toLowerCase());
+  if(m){S.sesion.uid=m.id;return}
+ }
+ S.sesion.uid=null;
+}
+
+let _pullT=null;
+async function pullCloud(){
+ if(!ensureClient()){onOffline('La nube no está disponible');return false}
+ let cloud=null;
+ try{cloud=await fetchAll()}catch(e){console.warn('pullCloud:',e.message)}
+ if(!cloud){onOffline('No se pudo leer la nube');return false}
+ const prev=uA();
+ mergeCloud(cloud);
+ _puedePromover=true;
+ S=norm(S);
+ fixSesion(prev);
+ _dbReady=true;_retryMs=4000;
+ try{localStorage.setItem(LS,JSON.stringify(S))}catch{}
+ try{dbSubscribe()}catch(e){console.warn('realtime:',e)}
+ if(_promovido){_promovido=false;detectChanges()}
+ if(pendCount()){setSync('guardando');dbSync()}else setSync('ok');
+ return true
+}
+let _retryMs=4000;
+function onOffline(msg){
+ _dbReady=false;
+ setSync(pendCount()?'local':'error',msg);
+ clearTimeout(_pullT);
+ _pullT=setTimeout(()=>{reconectar(false)},_retryMs);
+ _retryMs=Math.min(_retryMs*2,60000);
+}
+let _reconectando=false;
+async function reconectar(manual){
+ if(_reconectando)return;
+ _reconectando=true;
+ clearTimeout(_pullT);
+ if(manual){_retryMs=4000;setSync('cargando')}
+ let ok=false;
+ try{ok=await pTimeout(pullCloud(),DB_TIMEOUT+8000,'reconexión')}catch(e){console.warn('reconectar:',e.message);onOffline('La nube no responde')}
+ _reconectando=false;
+ if(ok){try{paintUI()}catch(e){console.error(e)}}
+ return ok
+}
+
+/* ------------------------------------------------------------------
+   TIEMPO REAL
+   ------------------------------------------------------------------ */
+let _rtCh=[],_renderT=null,_applyingRemote=false,_rtRetry=null,_rtOk=false;
+function scheduleRender(){clearTimeout(_renderT);_renderT=setTimeout(()=>{try{rA()}catch{}},120)}
+function applyRemote(k,ev,row,old){
+ const m=DB_MAP[k];
+ const id=(row&&row.id)||(old&&old.id);
+ if(!id)return;
+ /* Si este equipo tiene un cambio propio sin subir para esa fila, no lo pisamos. */
+ if(pendSet(k,'up').has(id)||pendSet(k,'del').has(id))return;
+ _applyingRemote=true;
+ try{
+  if(ev==='DELETE'){
+   S[k]=(S[k]||[]).filter(x=>x.id!==id);
+   if(_baseSig[k])_baseSig[k].delete(id);
+  }else{
+   const obj=m.in(row);
+   if(!S[k])S[k]=[];
+   const idx=S[k].findIndex(x=>x.id===obj.id);
+   if(idx>=0){if(k==='conversaciones')obj.sinLeer=S[k][idx].sinLeer||0;S[k][idx]=obj}else S[k].unshift(obj);
+   if(_baseSig[k])_baseSig[k].set(obj.id,rowSig(k,obj));
+  }
+  try{localStorage.setItem(LS,JSON.stringify(S))}catch{}
+ }finally{_applyingRemote=false}
+ scheduleRender()
+}
+function applyRemoteConfig(row){
+ if(PEND.cfg)return;
+ _applyingRemote=true;
+ try{
+  S.config={miWa:row.mi_wa||'',autoLead:row.auto_lead!==false,dist:row.distribucion||'aleatoria',apiKey:row.api_key||S.config.apiKey||'distrimega-2024',serverUrl:(S.config&&S.config.serverUrl)||'',apiProv:row.api_prov||'',apiOn:!!row.api_on};
+  _cfgSig=JSON.stringify(cfgRow());
+  try{localStorage.setItem(LS,JSON.stringify(S))}catch{}
+ }finally{_applyingRemote=false}
+ scheduleRender()
+}
+function rtCaido(){
+ _rtOk=false;
+ if(_rtRetry)return;
+ /* Al perder el canal en vivo quedamos ciegos: reconectamos y releemos todo. */
+ _rtRetry=setTimeout(()=>{_rtRetry=null;refreshFromCloud(true)},5000);
+}
+function dbSubscribe(){
+ if(!SB)return;
+ _rtCh.forEach(c=>{try{SB.removeChannel(c)}catch{try{c.unsubscribe()}catch{}}});_rtCh=[];
+ const handler=(k,ev,row,old)=>applyRemote(k,ev,row||{},old||{});
+ for(const k of DB_KEYS){
+  const m=DB_MAP[k];
+  const sub=SB.channel('crm:'+m.tb)
+   .on('postgres_changes',{event:'INSERT',schema:'public',table:m.tb},pl=>handler(k,'INSERT',pl.new,null))
+   .on('postgres_changes',{event:'UPDATE',schema:'public',table:m.tb},pl=>handler(k,'UPDATE',pl.new,pl.old))
+   .on('postgres_changes',{event:'DELETE',schema:'public',table:m.tb},pl=>handler(k,'DELETE',pl.old,pl.old))
+   .subscribe(st=>{
+    if(st==='SUBSCRIBED')_rtOk=true;
+    else if(st==='CLOSED'||st==='CHANNEL_ERROR'||st==='TIMED_OUT')rtCaido();
    });
   _rtCh.push(sub);
  }
- const cfgSub=SB
-  .channel('public:configuracion')
-  .on('postgres_changes',{event:'UPDATE',schema:'public',table:'configuracion'},(pl)=>{cfgHandler(pl.new)})
-  .subscribe((status)=>{
-   if(status==='SUBSCRIBED')console.log('✅ Realtime: config');
-  });
+ const cfgSub=SB.channel('crm:configuracion')
+  .on('postgres_changes',{event:'*',schema:'public',table:'configuracion'},pl=>{if(pl.new)applyRemoteConfig(pl.new)})
+  .subscribe(st=>{if(st==='CLOSED'||st==='CHANNEL_ERROR'||st==='TIMED_OUT')rtCaido()});
  _rtCh.push(cfgSub);
- console.log('✅ Realtime setup completado. Suscripciones:',_rtCh.length)
 }
+
+/* Red de seguridad: aunque el canal en vivo falle, releemos cada tanto,
+   al volver a la pestaña y al recuperar internet. Es lo que hace que el
+   celular vea lo mismo que la computadora. */
+let _refreshing=false;
+async function refreshFromCloud(force){
+ if(_refreshing)return;
+ if(!_dbReady&&!force)return;
+ if(!ensureClient())return;
+ _refreshing=true;
+ try{
+  const cloud=await pTimeout(fetchAll(),DB_TIMEOUT+3000,'refresco');
+  if(cloud){
+   const prev=uA();
+   mergeCloud(cloud);
+   _puedePromover=true;S=norm(S);
+   fixSesion(prev);
+   _dbReady=true;_retryMs=4000;
+   try{localStorage.setItem(LS,JSON.stringify(S))}catch{}
+   if(!_rtOk){try{dbSubscribe()}catch{}}
+   if(pendCount())dbSync();else setSync('ok');
+   repaint(prev?prev.id:null);
+  }else onOffline('No se pudo leer la nube');
+ }catch(e){console.warn('refresco:',e.message);onOffline('La nube no responde')}
+ _refreshing=false;
+}
+
+/* ------------------------------------------------------------------
+   ESCRITURA EN LA NUBE
+   Solo se da por guardado lo que el servidor confirma sin error.
+   ------------------------------------------------------------------ */
 let _syncT=null,_syncing=false,_syncDirty=false;
-function dbSync(){if(!_dbReady||!SB){return}if(_syncing){_syncDirty=true;return}_syncing=true;_syncDirty=false;
- (async()=>{try{const cfg={id:'main',mi_wa:S.config.miWa||'',auto_lead:!!S.config.autoLead,distribucion:S.config.dist||'aleatoria',api_key:S.config.apiKey||'',api_prov:S.config.apiProv||'',api_on:!!S.config.apiOn};await SB.from('configuracion').upsert(cfg);
-  for(const k of Object.keys(DB_MAP)){const m=DB_MAP[k];const arr=S[k]||[];const cur=new Set(arr.map(x=>x.id));const prev=_lastSnap[k]||new Set();const toDel=[...prev].filter(id=>!cur.has(id));if(toDel.length){await SB.from(m.tb).delete().in('id',toDel)}const sig=_lastSig[k]||new Map();const nsig=new Map();const changed=[];for(const o of arr){const row=m.out(o);const s=JSON.stringify(row);nsig.set(o.id,s);if(sig.get(o.id)!==s)changed.push(row)}if(changed.length){for(let i=0;i<changed.length;i+=500){await SB.from(m.tb).upsert(changed.slice(i,i+500),{onConflict:'id'})}}_lastSig[k]=nsig;_lastSnap[k]=cur}}catch(e){console.warn('dbSync err:',e)}_syncing=false;if(_syncDirty)setTimeout(dbSync,200)})()}
+function dbSync(){
+ if(_syncing){_syncDirty=true;return}
+ if(!_dbReady||!SB){setSync(pendCount()?'local':'ok');return}
+ if(!pendCount()){setSync('ok');return}
+ _syncing=true;_syncDirty=false;setSync('guardando');
+ (async()=>{
+  let fallo='';
+  try{
+   if(PEND.cfg){
+    const row=cfgRow();
+    const{error}=await SB.from('configuracion').upsert(row,{onConflict:'id'});
+    if(error){fallo=error.message}else{PEND.cfg=false;_cfgSig=JSON.stringify(row)}
+   }
+   for(const k of DB_KEYS){
+    const m=DB_MAP[k];
+    const del=pendSet(k,'del');
+    if(del.size){
+     const ids=[...del];
+     for(let i=0;i<ids.length;i+=200){
+      const lote=ids.slice(i,i+200);
+      const{error}=await SB.from(m.tb).delete().in('id',lote);
+      if(error){fallo=fallo||error.message}else{lote.forEach(id=>del.delete(id))}
+     }
+     pendWrite(k,'del',del);
+    }
+    const up=pendSet(k,'up');
+    if(up.size){
+     const porId=new Map();(S[k]||[]).forEach(o=>porId.set(o.id,o));
+     const filas=[];const ids=[];
+     up.forEach(id=>{const o=porId.get(id);if(o){filas.push(m.out(o));ids.push(id)}else up.delete(id)});
+     for(let i=0;i<filas.length;i+=300){
+      const lote=filas.slice(i,i+300);const loteIds=ids.slice(i,i+300);
+      const{error}=await SB.from(m.tb).upsert(lote,{onConflict:'id'});
+      if(error){fallo=fallo||error.message;console.warn('guardar '+k+':',error.message)}
+      else{
+       loteIds.forEach((id,j)=>{up.delete(id);if(_baseSig[k])_baseSig[k].set(id,JSON.stringify(lote[j]))});
+      }
+     }
+     pendWrite(k,'up',up);
+    }
+   }
+  }catch(e){fallo=fallo||(e&&e.message)||'error de red'}
+  pendSave();
+  _syncing=false;
+  const quedan=pendCount();
+  if(fallo){
+   setSync('error','No se pudo guardar: '+fallo);
+   clearTimeout(_syncT);_syncT=setTimeout(dbSync,Math.min(_retryMs,30000));
+   _retryMs=Math.min(_retryMs*2,60000);
+  }else if(quedan||_syncDirty){
+   clearTimeout(_syncT);_syncT=setTimeout(dbSync,300);
+  }else{_retryMs=4000;setSync('ok')}
+ })()
+}
+
 function load(){try{const r=localStorage.getItem(LS);if(!r)return JSON.parse(JSON.stringify(DEF));const p=JSON.parse(r);for(const k in DEF)if(!(k in p))p[k]=JSON.parse(JSON.stringify(DEF[k]));return p}catch{return JSON.parse(JSON.stringify(DEF))}}
-function sv(){try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){try{const slim={...S,audit:[],notif:(S.notif||[]).slice(0,10),conversaciones:(S.conversaciones||[]).map(c=>({...c,mensajes:(c.mensajes||[]).slice(-80)}))};localStorage.setItem(LS,JSON.stringify(slim))}catch(e2){try{const min={...S,audit:[],notif:[],conversaciones:(S.conversaciones||[]).map(c=>({...c,mensajes:(c.mensajes||[]).slice(-20)}))};localStorage.setItem(LS,JSON.stringify(min))}catch{}}}if(_dbReady&&!_applyingRemote){clearTimeout(_syncT);_syncT=setTimeout(dbSync,600)}}
-function paintUI(){const u=uA();if(u){iniA()}else{mLanding()}if(_promovido){_promovido=false;sv()}}
+function sv(){
+ try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){try{const slim={...S,audit:[],notif:(S.notif||[]).slice(0,10),conversaciones:(S.conversaciones||[]).map(c=>({...c,mensajes:(c.mensajes||[]).slice(-80)}))};localStorage.setItem(LS,JSON.stringify(slim))}catch(e2){try{const min={...S,audit:[],notif:[],conversaciones:(S.conversaciones||[]).map(c=>({...c,mensajes:(c.mensajes||[]).slice(-20)}))};localStorage.setItem(LS,JSON.stringify(min))}catch{}}}
+ if(_applyingRemote)return;
+ /* Anotamos el cambio SIEMPRE, esté o no la nube disponible. */
+ const hay=detectChanges();
+ if(!hay&&!pendCount()){if(_dbReady)setSync('ok');return}
+ if(_dbReady&&SB){clearTimeout(_syncT);_syncT=setTimeout(dbSync,600);setSync('guardando')}
+ else setSync('local');
+}
+function repaint(prevUid){
+ const app=document.getElementById('app');
+ const mismoUsuario=(S.sesion&&S.sesion.uid)===prevUid;
+ if(mismoUsuario&&prevUid&&app&&app.style.display!=='none'){
+  try{applyNav();renderBanner();updBvDot();rA()}catch(e){console.error(e)}
+  paintSync();return;
+ }
+ try{paintUI()}catch(e){console.error(e)}
+}
+function paintUI(){const u=uA();if(u){iniA()}else{mLanding()}if(_promovido){_promovido=false;sv()}paintSync()}
 async function bootstrap(){
  /* 1) Pintamos primero con lo guardado en el equipo: la página siempre se ve,
        aunque la nube esté caída o lenta. */
- S=norm(load());
- try{paintUI()}catch(e){console.error('Error al pintar la pantalla inicial:',e)}
- /* 2) Después traemos la nube en segundo plano y volvemos a pintar. */
- let ok=false;
- try{ok=await pTimeout(dbLoad(),DB_TIMEOUT+5000,'bootstrap')}catch(e){console.warn('bootstrap:',e.message);_dbReady=false;SB=null}
- if(!ok)return;
- const lc=load();
- S.sesion=lc.sesion||{uid:null};
- S.ui=lc.ui||JSON.parse(JSON.stringify(DEF.ui));
- for(const k in DEF)if(!(k in S))S[k]=JSON.parse(JSON.stringify(DEF[k]));
+ PEND=pendLoad();
+ S=load();
+ _puedePromover=false;
  S=norm(S);
+ setBaseline();
+ /* Lo que quedó pendiente de una sesión anterior sigue pendiente: su firma
+    no cuenta como guardada. */
+ DB_KEYS.forEach(k=>{pendSet(k,'up').forEach(id=>{if(_baseSig[k])_baseSig[k].delete(id)})});
+ if(PEND.cfg)_cfgSig='';
+ setSync(pendCount()?'local':'cargando');
+ try{paintUI()}catch(e){console.error('Error al pintar la pantalla inicial:',e)}
+ /* 2) Después traemos la nube y volvemos a pintar. */
+ let ok=false;
+ try{ok=await pTimeout(pullCloud(),DB_TIMEOUT+8000,'inicio')}catch(e){console.warn('inicio:',e.message);onOffline('La nube no respondió a tiempo')}
+ if(!ok)return;
  try{paintUI()}catch(e){console.error('Error al pintar tras cargar la nube:',e)}
 }
+/* Al volver a la pestaña o al recuperar internet, releemos la nube. */
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){if(_dbReady)refreshFromCloud(false);else reconectar(false);if(pendCount())dbSync()}});
+window.addEventListener('online',()=>{reconectar(true)});
+window.addEventListener('offline',()=>{_dbReady=false;setSync('local','Sin internet')});
+let _tickRefresh=0;
+setInterval(()=>{
+ if(document.visibilityState!=='visible')return;
+ if(!_dbReady){reconectar(false);return}
+ if(pendCount())dbSync();
+ _tickRefresh++;
+ /* canal en vivo sano: cada 5 min. caído: cada 30 s. */
+ if(!_rtOk||_tickRefresh%10===0){_tickRefresh=0;refreshFromCloud(false)}
+},30000);
+/* Aviso si se intenta cerrar con cambios sin subir. */
+let _recargaPropia=false;
+window.addEventListener('beforeunload',e=>{if(!_recargaPropia&&pendCount()){e.preventDefault();e.returnValue=''}});
 function fG(n){if(!n)return'₲ 0';if(n>=1e9)return'₲ '+(n/1e9).toFixed(2)+' MM';if(n>=1e6)return'₲ '+(n/1e6).toFixed(1)+' M';if(n>=1e3)return'₲ '+Math.round(n/1e3)+' K';return'₲ '+n.toLocaleString('es-PY')}
 function fGF(n){return'₲ '+(n||0).toLocaleString('es-PY')}
 function pN(s){if(typeof s==='number')return s;return parseInt(String(s||'').replace(/[^\d]/g,''))||0}
@@ -969,13 +1281,25 @@ function dPer(f,i){if(!i)return true;if(!f)return false;return new Date(f)>=i}
 /* AUTH */
 let aT='l';
 function setTab(t){aT=t;document.getElementById('tL').classList.toggle('on',t==='l');document.getElementById('tR').classList.toggle('on',t==='r');rAth()}
+/* Mientras la nube no contestó no podemos afirmar que "no hay nadie registrado":
+   esa frase fue justamente la que hizo creer que se había perdido el dueño. */
+function authNota(t){
+ if(!_dbReady){
+  const txt=_syncState==='cargando'?'Buscando tus datos en la nube…':'No se pudo conectar con la nube. Revisá tu internet y volvé a intentar.';
+  return '<div style="font-size:12px;color:var(--txt3);text-align:center;margin-top:14px;line-height:1.5">'+txt+'</div>';
+ }
+ if(S.usuarios.length!==0)return '';
+ if(t==='l')return '<div style="font-size:12px;color:var(--txt3);text-align:center;margin-top:14px;line-height:1.5">Sin usuarios todavía. <a style="color:var(--orange);cursor:pointer" onclick="setTab(\'r\')">Registrá el primero</a> — será el dueño.</div>';
+ return '<div style="font-size:12px;color:var(--green);text-align:center;margin-top:14px">Este primer usuario será el dueño del CRM.</div>';
+}
 function rAth(){
 const f=document.getElementById('aF');
+if(!f)return;
 if(aT==='l'){
 f.innerHTML=`<div class="fd"><label>Correo o teléfono</label><input id="aU" placeholder="tu@correo.com" autofocus></div>
 <div class="fd"><label>Contraseña</label><input id="aP" type="password" placeholder="Tu contraseña"></div>
 <button class="btn bo" onclick="dL()" style="width:100%;justify-content:center;margin-top:6px">Iniciar sesión</button>
-${S.usuarios.length===0?'<div style="font-size:12px;color:var(--txt3);text-align:center;margin-top:14px;line-height:1.5">Sin usuarios todavía. <a style="color:var(--orange);cursor:pointer" onclick="setTab(\'r\')">Registrá el primero</a> — será administrador.</div>':''}`;
+${authNota('l')}`;
 document.getElementById('aTit').innerHTML='Bienvenido a <em>Distrimega</em>';
 document.getElementById('aSub').textContent='Ingresá con tu cuenta.';
 }else{
@@ -984,12 +1308,12 @@ f.innerHTML=`<div class="fd"><label>Nombre completo</label><input id="rN" placeh
 <div class="fd"><label>Contraseña</label><input id="rP" type="password" placeholder="Mínimo 4 caracteres"></div>
 <div class="fd"><label>Confirmar contraseña</label><input id="rP2" type="password" placeholder="Repetí la contraseña"></div>
 <button class="btn bo" onclick="dR()" style="width:100%;justify-content:center;margin-top:6px">Crear cuenta</button>
-${S.usuarios.length===0?'<div style="font-size:12px;color:var(--green);text-align:center;margin-top:14px">Este primer usuario será el dueño del CRM.</div>':''}`;
+${authNota('r')}`;
 document.getElementById('aTit').innerHTML='Crear <em>cuenta nueva</em>';
 document.getElementById('aSub').textContent='Completá los datos para registrarte.';
 }
 }
-function dR(){
+async function dR(){
 const n=document.getElementById('rN').value.trim();
 const m=document.getElementById('rM').value.trim();
 const p=document.getElementById('rP').value;
@@ -998,21 +1322,49 @@ if(!n||!m||!p||!p2){tst('Completá todos los campos');return}
 if(p.length<4){tst('Contraseña muy corta');return}
 if(p!==p2){tst('Las contraseñas no coinciden');return}
 if(!/^[^@]+@[^@]+\.[^@]+$/.test(m)){tst('Correo inválido');return}
-if(S.usuarios.some(u=>u.correo.toLowerCase()===m.toLowerCase())){tst('Ya existe ese correo');return}
+/* Antes de crear la primera cuenta (la del dueño) hay que estar seguros de que
+   la nube está vacía de verdad. Si no, cada equipo se creaba su propio dueño. */
+if(!_dbReady){
+ tst('Conectando con la nube…');
+ const ok=await reconectar(true);
+ if(!ok){tst('Sin conexión: no se puede crear la cuenta ahora');return}
+ rAth();
+ if(document.getElementById('rN')){document.getElementById('rN').value=n;document.getElementById('rM').value=m;document.getElementById('rP').value=p;document.getElementById('rP2').value=p2}
+}
+if(S.usuarios.some(u=>String(u.correo||'').toLowerCase()===m.toLowerCase())){tst('Ya existe ese correo');return}
 const prm={};const e0=S.usuarios.length===0;PERMS.forEach(x=>prm[x]=e0);
 const u={id:uid(),nombre:n,correo:m,telefono:'',passHash:hs(p),rol:e0?'owner':'',permisos:prm,bienvenida:{activo:false,texto:''},creado:nI(),activo:true};
-S.usuarios.unshift(u);S.sesion.uid=u.id;log('Creó','Usuario',n+(e0?' (dueño)':' (registro)'),null,{nombre:n,correo:m,rol:e0?'dueño':'sin rol'});sv();tst(e0?'¡Cuenta creada · sos el dueño!':'Cuenta creada');iniA();
+S.usuarios.unshift(u);S.sesion.uid=u.id;log('Creó','Usuario',n+(e0?' (dueño)':' (registro)'),null,{nombre:n,correo:m,rol:e0?'dueño':'sin rol'});sv();
+/* Esperamos la confirmación del servidor antes de decir que la cuenta existe. */
+dbSync();
+tst(e0?'¡Cuenta creada · sos el dueño!':'Cuenta creada');iniA();
 }
-function dL(){
+async function dL(){
 const i=document.getElementById('aU').value.trim().toLowerCase();
 const p=document.getElementById('aP').value;
-const u=S.usuarios.find(x=>x.correo.toLowerCase()===i||nTel(x.telefono)===nTel(i));
-if(!u){tst('Usuario no encontrado');return}
+let u=S.usuarios.find(x=>String(x.correo||'').toLowerCase()===i||nTel(x.telefono)===nTel(i));
+/* Si acá no aparece, puede estar en la nube y todavía no haberse descargado. */
+if(!u&&!_dbReady){
+ tst('Buscando tu cuenta en la nube…');
+ await reconectar(true);
+ u=S.usuarios.find(x=>String(x.correo||'').toLowerCase()===i||nTel(x.telefono)===nTel(i));
+}
+if(!u){tst(_dbReady?'Usuario no encontrado':'Sin conexión: no se pudo verificar la cuenta');return}
 if(!u.activo){tst('Cuenta desactivada');return}
 if(u.passHash!==hs(p)){tst('Contraseña incorrecta');return}
 S.sesion.uid=u.id;sv();iniA();tst('Hola '+u.nombre.split(' ')[0]);
 }
-function logout(){S.sesion.uid=null;sv();location.reload()}
+/* Vacía la copia de este equipo y vuelve a bajar todo de la nube.
+   No borra los datos del servidor: eso rompería a los demás dispositivos. */
+function resetLocal(){
+ const p=pendCount();
+ const av=p?('Hay '+p+' cambio'+(p===1?'':'s')+' sin subir a la nube que se van a perder. '):'';
+ cfm(av+'¿Vaciar la copia guardada en este equipo y volver a descargar todo desde la nube?',()=>{
+  try{localStorage.removeItem(LS);localStorage.removeItem(LS_PEND)}catch{}
+  _recargaPropia=true;location.reload();
+ },'Vaciar y recargar')
+}
+function logout(){S.sesion.uid=null;sv();_recargaPropia=true;location.reload()}
 function applyNav(){
 document.querySelectorAll('.sb .ni').forEach(b=>{const p=b.dataset.p;if(!p)return;if(p==='*'){b.style.display='flex';return}b.style.display=canSee(p)?'flex':'none'});
 document.querySelectorAll('.nsec').forEach(s=>{const nx=[];let e=s.nextElementSibling;while(e&&!e.classList.contains('nsec')){if(e.classList.contains('ni'))nx.push(e);e=e.nextElementSibling}s.style.display=nx.some(b=>b.style.display!=='none')?'block':'none'});
@@ -1420,8 +1772,8 @@ function rRc(){const w=document.getElementById('rcL');const p=S.recordatorios.fi
 function dRc(id){const r=S.recordatorios.find(x=>x.id===id);if(r){r.hecho=true;sv();rD();tst('Completado')}}
 
 /* NOTIF */
-function aN(t,ti,d){S.notif.unshift({id:uid(),tipo:t,titulo:ti,detalle:d});if(S.notif.length>20)S.notif=S.notif.slice(0,20);sv();rN()}
-function clearN(){S.notif=[];sv();rN();tst('Limpiadas')}
+function aN(t,ti,d){S.notif.unshift({id:uid(),tipo:t,titulo:ti,detalle:d,leido:false,creado:nI()});if(S.notif.length>20)S.notif=S.notif.slice(0,20);sv();rN()}
+function clearN(){markDeleted('notif',(S.notif||[]).map(x=>x.id));S.notif=[];sv();rN();tst('Limpiadas')}
 function rN(){const l=document.getElementById('nfLst');document.getElementById('nfDot').classList.toggle('on',S.notif.length>0);if(!S.notif.length){l.innerHTML='<div class="nfe">Sin notificaciones</div>';return}l.innerHTML=S.notif.map(n=>`<div class="nf"><div class="pt ${n.tipo}"></div><div><div class="tt">${esc(n.titulo)}</div><div class="dd">${esc(n.detalle)}</div></div></div>`).join('')}
 
 /* PERFIL */
