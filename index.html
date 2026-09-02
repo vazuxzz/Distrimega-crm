@@ -853,7 +853,27 @@ const CAP={audit:2000,notif:20};
 const LS_PEND=LS+'_pend';
 let PEND={up:{},del:{}};
 function pendLoad(){try{const r=localStorage.getItem(LS_PEND);if(!r)return{up:{},del:{}};const p=JSON.parse(r);const o={up:{},del:{}};DB_KEYS.forEach(k=>{o.up[k]=Array.isArray(p.up&&p.up[k])?p.up[k]:[];o.del[k]=Array.isArray(p.del&&p.del[k])?p.del[k]:[]});o.cfg=!!p.cfg;return o}catch{return{up:{},del:{}}}}
-function pendSave(){try{localStorage.setItem(LS_PEND,JSON.stringify(PEND))}catch{}}
+const _conf={up:{},del:{}};
+function pendConfirmado(k,which,ids){const s=_conf[which][k]||(_conf[which][k]=new Set());[].concat(ids).forEach(i=>s.add(i))}
+function pendSave(){
+ try{
+  let disco=null;try{disco=JSON.parse(localStorage.getItem(LS_PEND)||'null')}catch{}
+  const out={up:{},del:{},cfg:!!PEND.cfg};
+  DB_KEYS.forEach(k=>{
+   ['up','del'].forEach(w=>{
+    const yo=new Set((PEND[w]&&PEND[w][k])||[]);
+    const otras=((disco&&disco[w]&&disco[w][k])||[]);
+    const ok=_conf[w][k]||new Set();
+    otras.forEach(id=>{if(!ok.has(id))yo.add(id)});
+    out[w][k]=[...yo];
+    /* soltamos las confirmaciones que ya nadie tiene en cola */
+    if(_conf[w][k])[..._conf[w][k]].forEach(id=>{if(!otras.includes(id))_conf[w][k].delete(id)});
+   });
+  });
+  PEND=out;
+  localStorage.setItem(LS_PEND,JSON.stringify(out));
+ }catch{}
+}
 function pendSet(k,which){return new Set(((PEND[which]||{})[k])||[])}
 function pendWrite(k,which,set){if(!PEND[which])PEND[which]={};PEND[which][k]=[...set]}
 function pendCount(){let n=PEND.cfg?1:0;DB_KEYS.forEach(k=>{n+=((PEND.up||{})[k]||[]).length+((PEND.del||{})[k]||[]).length});return n}
@@ -1002,7 +1022,7 @@ async function pullCloud(){
  S=norm(S);
  fixSesion(prev);
  _dbReady=true;_retryMs=4000;
- try{localStorage.setItem(LS,JSON.stringify(S))}catch{}
+ guardarLocal();tabSave();
  try{dbSubscribe()}catch(e){console.warn('realtime:',e)}
  if(_promovido){_promovido=false;detectChanges()}
  if(pendCount()){setSync('guardando');dbSync()}else setSync('ok');
@@ -1032,10 +1052,11 @@ async function reconectar(manual){
 /* ------------------------------------------------------------------
    TIEMPO REAL
    ------------------------------------------------------------------ */
-let _rtCh=[],_renderT=null,_applyingRemote=false,_rtRetry=null,_rtOk=false;
+let _rtCh=[],_renderT=null,_applyingRemote=false,_rtRetry=null,_rtOk=false,_rtProbado=false;
 function scheduleRender(){clearTimeout(_renderT);_renderT=setTimeout(()=>{try{rA()}catch{}},120)}
 function applyRemote(k,ev,row,old){
  const m=DB_MAP[k];
+ _rtProbado=true;
  const id=(row&&row.id)||(old&&old.id);
  if(!id)return;
  /* Si este equipo tiene un cambio propio sin subir para esa fila, no lo pisamos. */
@@ -1052,17 +1073,18 @@ function applyRemote(k,ev,row,old){
    if(idx>=0){if(k==='conversaciones')obj.sinLeer=S[k][idx].sinLeer||0;S[k][idx]=obj}else S[k].unshift(obj);
    if(_baseSig[k])_baseSig[k].set(obj.id,rowSig(k,obj));
   }
-  try{localStorage.setItem(LS,JSON.stringify(S))}catch{}
+  guardarLocal();
  }finally{_applyingRemote=false}
  scheduleRender()
 }
 function applyRemoteConfig(row){
+ _rtProbado=true;
  if(PEND.cfg)return;
  _applyingRemote=true;
  try{
   S.config={miWa:row.mi_wa||'',autoLead:row.auto_lead!==false,dist:row.distribucion||'aleatoria',apiKey:row.api_key||S.config.apiKey||'distrimega-2024',serverUrl:(S.config&&S.config.serverUrl)||'',apiProv:row.api_prov||'',apiOn:!!row.api_on};
   _cfgSig=JSON.stringify(cfgRow());
-  try{localStorage.setItem(LS,JSON.stringify(S))}catch{}
+  guardarLocal();
  }finally{_applyingRemote=false}
  scheduleRender()
 }
@@ -1111,7 +1133,7 @@ async function refreshFromCloud(force){
    _puedePromover=true;S=norm(S);
    fixSesion(prev);
    _dbReady=true;_retryMs=4000;
-   try{localStorage.setItem(LS,JSON.stringify(S))}catch{}
+   guardarLocal();tabSave();
    if(!_rtOk){try{dbSubscribe()}catch{}}
    if(pendCount())dbSync();else setSync('ok');
    repaint(prev?prev.id:null);
@@ -1146,7 +1168,7 @@ function dbSync(){
      for(let i=0;i<ids.length;i+=200){
       const lote=ids.slice(i,i+200);
       const{error}=await SB.from(m.tb).delete().in('id',lote);
-      if(error){fallo=fallo||error.message}else{lote.forEach(id=>del.delete(id))}
+      if(error){fallo=fallo||error.message}else{lote.forEach(id=>del.delete(id));pendConfirmado(k,'del',lote)}
      }
      pendWrite(k,'del',del);
     }
@@ -1154,13 +1176,22 @@ function dbSync(){
     if(up.size){
      const porId=new Map();(S[k]||[]).forEach(o=>porId.set(o.id,o));
      const filas=[];const ids=[];
-     up.forEach(id=>{const o=porId.get(id);if(o){filas.push(m.out(o));ids.push(id)}else up.delete(id)});
+     let vecino;
+     up.forEach(id=>{
+      let o=porId.get(id);
+      if(!o){
+       if(vecino===undefined){try{vecino=JSON.parse(localStorage.getItem(LS)||'null')||{}}catch{vecino={}}}
+       const arr=vecino[k];
+       if(Array.isArray(arr))o=arr.find(x=>x&&x.id===id);
+      }
+      if(o){filas.push(m.out(o));ids.push(id)}else up.delete(id)
+     });
      for(let i=0;i<filas.length;i+=300){
       const lote=filas.slice(i,i+300);const loteIds=ids.slice(i,i+300);
       const{error}=await SB.from(m.tb).upsert(lote,{onConflict:'id'});
       if(error){fallo=fallo||error.message;console.warn('guardar '+k+':',error.message)}
       else{
-       loteIds.forEach((id,j)=>{up.delete(id);if(_baseSig[k])_baseSig[k].set(id,JSON.stringify(lote[j]))});
+       loteIds.forEach((id,j)=>{up.delete(id);if(_baseSig[k])_baseSig[k].set(id,JSON.stringify(lote[j]))});pendConfirmado(k,'up',loteIds);
       }
      }
      pendWrite(k,'up',up);
@@ -1180,9 +1211,31 @@ function dbSync(){
  })()
 }
 
-function load(){try{const r=localStorage.getItem(LS);if(!r)return JSON.parse(JSON.stringify(DEF));const p=JSON.parse(r);for(const k in DEF)if(!(k in p))p[k]=JSON.parse(JSON.stringify(DEF[k]));return p}catch{return JSON.parse(JSON.stringify(DEF))}}
+const LS_TAB=LS+'_tab';
+const LS_LAST=LS+'_last';
+function tabGet(){try{const r=sessionStorage.getItem(LS_TAB);return r?JSON.parse(r):null}catch{return null}}
+function tabSave(){
+ try{sessionStorage.setItem(LS_TAB,JSON.stringify({sesion:S.sesion,ui:S.ui}))}catch{}
+ try{localStorage.setItem(LS_LAST,JSON.stringify({uid:(S.sesion&&S.sesion.uid)||null}))}catch{}
+}
+/* Lee los datos compartidos del navegador y les pega la sesión de ESTA pestaña. */
+function load(){
+ let p;
+ try{const r=localStorage.getItem(LS);p=r?JSON.parse(r):JSON.parse(JSON.stringify(DEF))}catch{p=JSON.parse(JSON.stringify(DEF))}
+ for(const k in DEF)if(!(k in p))p[k]=JSON.parse(JSON.stringify(DEF[k]));
+ const t=tabGet();
+ if(t){p.sesion=t.sesion||{uid:null};p.ui=t.ui||JSON.parse(JSON.stringify(DEF.ui))}
+ else{
+  /* pestaña recién abierta: hereda el último usuario, sin atarse a él */
+  let last=null;try{last=JSON.parse(localStorage.getItem(LS_LAST)||'null')}catch{}
+  if(last&&last.uid)p.sesion={uid:last.uid};
+  else if(!p.sesion)p.sesion={uid:null};
+ }
+ return p
+}
 function sv(){
- try{localStorage.setItem(LS,JSON.stringify(S))}catch(e){try{const slim={...S,audit:[],notif:(S.notif||[]).slice(0,10),conversaciones:(S.conversaciones||[]).map(c=>({...c,mensajes:(c.mensajes||[]).slice(-80)}))};localStorage.setItem(LS,JSON.stringify(slim))}catch(e2){try{const min={...S,audit:[],notif:[],conversaciones:(S.conversaciones||[]).map(c=>({...c,mensajes:(c.mensajes||[]).slice(-20)}))};localStorage.setItem(LS,JSON.stringify(min))}catch{}}}
+ guardarLocal();
+ tabSave();
  if(_applyingRemote)return;
  /* Anotamos el cambio SIEMPRE, esté o no la nube disponible. */
  const hay=detectChanges();
@@ -1190,16 +1243,38 @@ function sv(){
  if(_dbReady&&SB){clearTimeout(_syncT);_syncT=setTimeout(dbSync,600);setSync('guardando')}
  else setSync('local');
 }
+let _escribiendoLocal=false;
+function guardarLocal(){
+ _escribiendoLocal=true;
+ try{
+  const base={...S};delete base.sesion;delete base.ui;
+  try{localStorage.setItem(LS,JSON.stringify(base))}
+  catch(e){
+   try{localStorage.setItem(LS,JSON.stringify({...base,audit:[],notif:(base.notif||[]).slice(0,10),conversaciones:(base.conversaciones||[]).map(c=>({...c,mensajes:(c.mensajes||[]).slice(-80)}))}))}
+   catch(e2){try{localStorage.setItem(LS,JSON.stringify({...base,audit:[],notif:[],conversaciones:(base.conversaciones||[]).map(c=>({...c,mensajes:(c.mensajes||[]).slice(-20)}))}))}catch{}}
+  }
+  try{localStorage.setItem(LS+'_ping',String(Date.now()))}catch{}
+ }finally{setTimeout(()=>{_escribiendoLocal=false},0)}
+}
 function repaint(prevUid){
  const app=document.getElementById('app');
  const mismoUsuario=(S.sesion&&S.sesion.uid)===prevUid;
+ if(mismoUsuario&&!prevUid&&authAbierto()){try{pintarNota()}catch(e){console.error(e)}paintSync();return}
  if(mismoUsuario&&prevUid&&app&&app.style.display!=='none'){
   try{applyNav();renderBanner();updBvDot();rA()}catch(e){console.error(e)}
   paintSync();return;
  }
  try{paintUI()}catch(e){console.error(e)}
 }
-function paintUI(){const u=uA();if(u){iniA()}else{mLanding()}if(_promovido){_promovido=false;sv()}paintSync()}
+function authAbierto(){const a=document.getElementById('auth');return !!(a&&a.classList.contains('on'))}
+function paintUI(){
+ const u=uA();
+ if(u)iniA();
+ else if(authAbierto())pintarNota();
+ else mLanding();
+ if(_promovido){_promovido=false;sv()}
+ paintSync();
+}
 async function bootstrap(){
  /* 1) Pintamos primero con lo guardado en el equipo: la página siempre se ve,
        aunque la nube esté caída o lenta. */
@@ -1230,9 +1305,50 @@ setInterval(()=>{
  if(!_dbReady){reconectar(false);return}
  if(pendCount())dbSync();
  _tickRefresh++;
- /* canal en vivo sano: cada 5 min. caído: cada 30 s. */
- if(!_rtOk||_tickRefresh%10===0){_tickRefresh=0;refreshFromCloud(false)}
-},30000);
+ /* Mientras el canal en vivo no demuestre que funciona, releemos cada 15 s.
+    Una vez que llegó al menos un aviso suyo, alcanza con cada minuto. */
+ if(!_rtProbado||_tickRefresh%4===0){_tickRefresh=0;refreshFromCloud(false)}
+},15000);
+/* Otra pestaña guardó algo: lo tomamos enseguida, sin tocar nuestra sesión. */
+function adoptarLocal(){
+ let p=null;try{p=JSON.parse(localStorage.getItem(LS)||'null')}catch{}
+ if(!p)return;
+ const prev=uA();
+ DB_KEYS.forEach(k=>{
+  if(!Array.isArray(p[k]))return;
+  const up=pendSet(k,'up'),del=pendSet(k,'del');
+  const mios=new Map();(S[k]||[]).forEach(o=>mios.set(o.id,o));
+  const filas=p[k].filter(r=>!del.has(r.id));
+  const ids=new Set(filas.map(r=>r.id));
+  const fusion=filas.map(r=>{
+   const mio=mios.get(r.id);
+   if(up.has(r.id)&&mio)return mio;
+   if(k==='conversaciones'&&mio)r.sinLeer=mio.sinLeer||0;
+   return r});
+  up.forEach(id=>{if(!ids.has(id)&&mios.has(id))fusion.push(mios.get(id))});
+  S[k]=fusion;
+  /* lo que no es nuestro y está pendiente lo damos por guardado en el servidor */
+  const sig=new Map();fusion.forEach(o=>{if(!up.has(o.id))sig.set(o.id,rowSig(k,o))});
+  _baseSig[k]=sig;
+ });
+ if(p.config&&!PEND.cfg){S.config={...S.config,...p.config,serverUrl:(S.config&&S.config.serverUrl)||''};_cfgSig=JSON.stringify(cfgRow())}
+ _puedePromover=true;S=norm(S);fixSesion(prev);
+ tabSave();
+ repaint(prev?prev.id:null);
+}
+let _pingT=null;
+window.addEventListener('storage',ev=>{
+ if(!ev.key)return;
+ if(ev.key===LS_PEND){PEND=pendLoad();paintSync();return}
+ if(ev.key!==LS&&ev.key!==LS+'_ping')return;
+ if(_escribiendoLocal)return;
+ clearTimeout(_pingT);
+ _pingT=setTimeout(()=>{
+  PEND=pendLoad();
+  adoptarLocal();
+  if(_dbReady)refreshFromCloud(true);
+ },150);
+});
 /* Aviso si se intenta cerrar con cambios sin subir. */
 let _recargaPropia=false;
 window.addEventListener('beforeunload',e=>{if(!_recargaPropia&&pendCount()){e.preventDefault();e.returnValue=''}});
@@ -1292,6 +1408,9 @@ function authNota(t){
  if(t==='l')return '<div style="font-size:12px;color:var(--txt3);text-align:center;margin-top:14px;line-height:1.5">Sin usuarios todavía. <a style="color:var(--orange);cursor:pointer" onclick="setTab(\'r\')">Registrá el primero</a> — será el dueño.</div>';
  return '<div style="font-size:12px;color:var(--green);text-align:center;margin-top:14px">Este primer usuario será el dueño del CRM.</div>';
 }
+/* El aviso vive en su propio recuadro: se puede refrescar sin volver a
+   dibujar el formulario y borrar lo que la persona está escribiendo. */
+function pintarNota(){const e=document.getElementById('aNota');if(e)e.innerHTML=authNota(aT==='r'?'r':'l')}
 function rAth(){
 const f=document.getElementById('aF');
 if(!f)return;
@@ -1299,7 +1418,7 @@ if(aT==='l'){
 f.innerHTML=`<div class="fd"><label>Correo o teléfono</label><input id="aU" placeholder="tu@correo.com" autofocus></div>
 <div class="fd"><label>Contraseña</label><input id="aP" type="password" placeholder="Tu contraseña"></div>
 <button class="btn bo" onclick="dL()" style="width:100%;justify-content:center;margin-top:6px">Iniciar sesión</button>
-${authNota('l')}`;
+<div id="aNota">${authNota('l')}</div>`;
 document.getElementById('aTit').innerHTML='Bienvenido a <em>Distrimega</em>';
 document.getElementById('aSub').textContent='Ingresá con tu cuenta.';
 }else{
@@ -1308,7 +1427,7 @@ f.innerHTML=`<div class="fd"><label>Nombre completo</label><input id="rN" placeh
 <div class="fd"><label>Contraseña</label><input id="rP" type="password" placeholder="Mínimo 4 caracteres"></div>
 <div class="fd"><label>Confirmar contraseña</label><input id="rP2" type="password" placeholder="Repetí la contraseña"></div>
 <button class="btn bo" onclick="dR()" style="width:100%;justify-content:center;margin-top:6px">Crear cuenta</button>
-${authNota('r')}`;
+<div id="aNota">${authNota('r')}</div>`;
 document.getElementById('aTit').innerHTML='Crear <em>cuenta nueva</em>';
 document.getElementById('aSub').textContent='Completá los datos para registrarte.';
 }
@@ -1328,8 +1447,7 @@ if(!_dbReady){
  tst('Conectando con la nube…');
  const ok=await reconectar(true);
  if(!ok){tst('Sin conexión: no se puede crear la cuenta ahora');return}
- rAth();
- if(document.getElementById('rN')){document.getElementById('rN').value=n;document.getElementById('rM').value=m;document.getElementById('rP').value=p;document.getElementById('rP2').value=p2}
+ pintarNota();
 }
 if(S.usuarios.some(u=>String(u.correo||'').toLowerCase()===m.toLowerCase())){tst('Ya existe ese correo');return}
 const prm={};const e0=S.usuarios.length===0;PERMS.forEach(x=>prm[x]=e0);
