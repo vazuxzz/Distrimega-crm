@@ -1857,28 +1857,71 @@ document.getElementById('wCh').addEventListener('drop',e=>{
 
 /* SIMULAR / CONFIG */
 function openSim(){mCtx={type:'simular'};document.getElementById('mT').innerHTML='Simular <em>mensaje entrante</em>';document.getElementById('mS').innerHTML='Simula un WhatsApp entrante. Si es nuevo, crea un lead.';document.getElementById('mF').innerHTML=`<div class="fd"><label>Número de teléfono</label><input data-k="tel" placeholder="+595 981 000000" oninput="fT(this)"></div><div class="fd"><label>Nombre del contacto (opcional)</label><input data-k="nombre" placeholder="Nombre"></div><div class="fd"><label>Mensaje</label><textarea data-k="texto" placeholder="Hola! Necesito información..."></textarea></div>`;document.getElementById('ovl').classList.add('on')}
-let _srvCfg=null,_wcModo=null;
+let _srvCfg=null,_srvCfgErr='',_srvCfgPedido=false,_wcModo=null;
 function srvUrl(){return (WA_SERVER||S.config.serverUrl||'').trim()}
-/* Pide al servidor cómo está configurado hoy (modo QR o API oficial). */
+function wcModo(){return _wcModo||(_srvCfg&&_srvCfg.provider)||'baileys'}
+/* Pide al servidor cómo está configurado hoy (modo QR o API oficial).
+   Si algo falla, guardamos el motivo para mostrarlo en pantalla en vez de
+   dejar los datos vacíos sin explicación. */
 function loadSrvCfg(){
-  const u=srvUrl();if(!u)return;
+  const u=srvUrl();
+  const fin=()=>{if(document.getElementById('ovl').classList.contains('on')&&mCtx?.type==='waconfig')openWC()};
+  if(!u){_srvCfg=null;_srvCfgErr='No hay dirección de servidor configurada.';fin();return}
+  _srvCfgErr='Leyendo la configuración del servidor…';
   fetch(u+'/api/config',{headers:{'x-api-key':S.config.apiKey||'','ngrok-skip-browser-warning':'true'}})
-    .then(r=>r.json()).then(j=>{
-      if(!j||!j.ok)return;_srvCfg=j;
-      if(document.getElementById('ovl').classList.contains('on')&&mCtx?.type==='waconfig')openWC();
-    }).catch(()=>{});
+    .then(r=>{
+      if(r.status===401){_srvCfg=null;_srvCfgErr='La clave del servidor no coincide.';return null}
+      if(!r.ok){_srvCfg=null;_srvCfgErr='El servidor respondió con error '+r.status+'. Puede que todavía tenga la versión vieja.';return null}
+      return r.json();
+    })
+    .then(j=>{
+      if(j===null)return;
+      if(!j||!j.ok){_srvCfg=null;_srvCfgErr='El servidor devolvió una respuesta inesperada.';return}
+      if(!j.meta){_srvCfg=null;_srvCfgErr='Tu servidor todavía tiene la versión vieja: le falta la parte de Meta. Hay que actualizarlo.';return}
+      _srvCfg=j;_srvCfgErr='';
+    })
+    .catch(()=>{_srvCfg=null;_srvCfgErr='No se pudo contactar al servidor. Fijate que esté encendido.'})
+    .then(fin);
 }
+function recargarSrvCfg(){_srvCfg=null;_srvCfgPedido=true;loadSrvCfg();openWC()}
 function setWcModo(v){_wcModo=v;openWC()}
+/* Copia el texto que se ve en pantalla, así no depende de comillas ni de cómo
+   quedó escrito dentro del botón. */
+function copiarDe(id){
+  const el=document.getElementById(id);
+  const t=el?String(el.textContent||'').trim():'';
+  if(!t||t==='—'){tst('Todavía no hay nada para copiar');return}
+  copiarTxt(t);
+}
 function copiarTxt(t){
   const ok=()=>tst('Copiado');
-  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(ok).catch(()=>tst('Copialo a mano'))}
-  else{const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();try{document.execCommand('copy');ok()}catch{tst('Copialo a mano')}a.remove()}
+  const aMano=()=>tst('No se pudo copiar solo · seleccionalo y copialo a mano');
+  const respaldo=()=>{
+    try{
+      const a=document.createElement('textarea');
+      a.value=t;a.setAttribute('readonly','');
+      a.style.position='fixed';a.style.top='0';a.style.left='0';a.style.opacity='0';
+      document.body.appendChild(a);
+      a.focus();a.select();
+      try{a.setSelectionRange(0,t.length)}catch{}
+      let bien=false;
+      try{bien=document.execCommand('copy')}catch{}
+      a.remove();
+      bien?ok():aMano();
+    }catch{aMano()}
+  };
+  if(navigator.clipboard&&navigator.clipboard.writeText&&window.isSecureContext){
+    navigator.clipboard.writeText(t).then(ok).catch(respaldo);
+  }else respaldo();
 }
 function openWC(){
   mCtx={type:'waconfig'};
-  if(!_srvCfg)loadSrvCfg();
-  const modo=_wcModo||(_srvCfg&&_srvCfg.provider)||'baileys';
+  if(!_srvCfg&&!_srvCfgPedido){_srvCfgPedido=true;loadSrvCfg()}
+  const modo=wcModo();
   const mt=(_srvCfg&&_srvCfg.meta)||{};
+  /* Si no pudimos leer la configuración del servidor, se dice por qué en vez
+     de dejar los campos vacíos sin explicación. */
+  const aviso=_srvCfgErr?`<div style="padding:10px 12px;margin-bottom:10px;background:rgba(255,92,92,.1);border:1px solid rgba(255,92,92,.3);border-radius:12px;font-size:12px;color:#ffb4b4">${esc(_srvCfgErr)} <button type="button" onclick="recargarSrvCfg()" style="margin-left:6px;padding:3px 9px;background:transparent;border:1px solid rgba(255,92,92,.4);border-radius:8px;color:#ffb4b4;cursor:pointer;font-family:inherit;font-size:11px">Reintentar</button></div>`:'';
 
   /* Selector de modo: QR de siempre, o la API oficial de Meta. */
   const selModo=`<div class="fd"><label>Modo de conexión</label><select onchange="setWcModo(this.value)">
@@ -1895,12 +1938,12 @@ function openWC(){
       :`<div style="padding:12px 14px;background:var(--panel);border:1px solid var(--border);border-radius:12px;font-size:12px;color:var(--txt3);margin-bottom:4px">Sin conectar${mt.estado?' · '+esc(mt.estado):''}. Cargá los datos de abajo y guardá.</div>`;
     const wh=mt.webhookUrl||(srvUrl()?srvUrl()+'/webhook/meta':'');
     const vt=mt.verifyToken||'';
-    const fila=(et,val)=>`<div style="display:flex;align-items:center;gap:8px;margin-top:6px"><div style="flex:1;min-width:0"><div style="font-size:10px;color:var(--txt3);text-transform:uppercase;letter-spacing:.5px">${et}</div><div style="font-size:11px;color:#fff;word-break:break-all;font-family:ui-monospace,monospace">${esc(val||'—')}</div></div><button type="button" onclick="copiarTxt('${esc(val||'').replace(/'/g,"\\'")}')" style="flex:0 0 auto;padding:6px 10px;background:var(--panel2,rgba(255,255,255,.06));border:1px solid var(--border);border-radius:9px;color:var(--txt2,#bbb);cursor:pointer;font-family:inherit;font-size:11px">Copiar</button></div>`;
+    const fila=(et,val,idc)=>`<div style="display:flex;align-items:center;gap:8px;margin-top:6px"><div style="flex:1;min-width:0"><div style="font-size:10px;color:var(--txt3);text-transform:uppercase;letter-spacing:.5px">${et}</div><div id="${idc}" style="font-size:11px;color:#fff;word-break:break-all;font-family:ui-monospace,monospace;user-select:all;-webkit-user-select:all">${esc(val||'—')}</div></div><button type="button" onclick="copiarDe('${idc}')" style="flex:0 0 auto;padding:6px 10px;background:var(--panel2,rgba(255,255,255,.06));border:1px solid var(--border);border-radius:9px;color:var(--txt2,#bbb);cursor:pointer;font-family:inherit;font-size:11px">Copiar</button></div>`;
     cuerpo=`${est}
 <div class="fd"><label>Token de acceso de Meta${mt.tieneToken?' · ya guardado':''}</label><input data-k="mtToken" type="password" autocomplete="off" placeholder="${mt.tieneToken?'Dejalo vacío para no cambiarlo':'Pegá acá el token permanente'}"></div>
 <div class="fd"><label>ID del número de teléfono</label><input data-k="mtPhone" value="${esc(mt.phoneNumberId||'')}" placeholder="Ej: 123456789012345"></div>
 <div class="fd"><label>Clave secreta de la aplicación (opcional)</label><input data-k="mtSecret" type="password" autocomplete="off" placeholder="${mt.tieneAppSecret?'Ya guardada · dejala vacía para no cambiarla':'Solo si querés más seguridad'}"></div>
-<div class="fd"><label>Pegá estos dos datos en el panel de Meta</label><div style="padding:10px 12px;background:var(--panel);border:1px solid var(--border);border-radius:12px">${fila('Dirección de devolución (Callback URL)',wh)}${fila('Palabra de verificación (Verify token)',vt)}</div><div style="font-size:11px;color:var(--txt3);margin-top:6px">Van en Meta → tu aplicación → WhatsApp → Configuración → Webhooks. Después activá el aviso de <b>messages</b>.</div></div>`;
+<div class="fd"><label>Pegá estos dos datos en el panel de Meta</label><div style="padding:10px 12px;background:var(--panel);border:1px solid var(--border);border-radius:12px">${fila('Dirección de devolución (Callback URL)',wh,'wcWh')}${fila('Palabra de verificación (Verify token)',vt,'wcVt')}</div><div style="font-size:11px;color:var(--txt3);margin-top:6px">Van en Meta → tu aplicación → WhatsApp → Configuración → Webhooks. Después activá el aviso de <b>messages</b>.</div></div>`;
   }else{
     const qrArea=(!_waOn&&srvUrl())
       ?(()=>{const _u=esc(srvUrl());
@@ -1917,7 +1960,7 @@ function openWC(){
 
   document.getElementById('mT').innerHTML='Conectar <em>WhatsApp</em>';
   document.getElementById('mS').textContent=modo==='meta'?'Elegí el modo y cargá los datos de tu cuenta de Meta.':'Elegí el modo y escaneá el QR con tu teléfono.';
-  document.getElementById('mF').innerHTML=`${selModo}${cuerpo}
+  document.getElementById('mF').innerHTML=`${aviso}${selModo}${cuerpo}
 
 <div class="fd"><label>Distribución de mensajes</label><select data-k="dist"><option value="aleatoria" ${S.config.dist==='aleatoria'?'selected':''}>Aleatoria</option><option value="equitativa" ${S.config.dist==='equitativa'?'selected':''}>Equitativa</option></select></div>
 
@@ -1977,7 +2020,7 @@ else if(type==='producto'){if(e){const a=S.productos;src=a.find(x=>x.id===id)||{
 else if(type==='proveedor'){if(e){const a=S.proveedores;src=a.find(x=>x.id===id)||{}}t=e?'Editar <em>proveedor</em>':'Nuevo <em>proveedor</em>';s=e?'Modificá los datos.':'Cargá un proveedor.';f=`<div class="fd"><label>Nombre del contacto</label><input data-k="nombre" value="${esc(src.nombre||'')}"></div><div class="fd"><label>Empresa</label><input data-k="empresa" value="${esc(src.empresa||'')}"></div><div class="fd"><label>Teléfono</label><input data-k="tel" value="${esc(src.tel||'')}" placeholder="+595..." oninput="fT(this)"></div><div class="fd"><label>Vendedor a cargo</label>${vSel(src.vendedorId)}</div>`}
 document.getElementById('mT').innerHTML=t;document.getElementById('mS').textContent=s;document.getElementById('mF').innerHTML=f;if(type==='cliente'&&!e){pR=[];aPR()}document.getElementById('ovl').classList.add('on')
 }
-function cM(){document.getElementById('ovl').classList.remove('on');mCtx=null;pR=[];_wcModo=null}
+function cM(){document.getElementById('ovl').classList.remove('on');mCtx=null;pR=[];_wcModo=null;_srvCfg=null;_srvCfgErr='';_srvCfgPedido=false}
 document.getElementById('ovl').addEventListener('click',e=>{if(e.target.id==='ovl')cM()});
 document.getElementById('mSv').onclick=()=>{if(!mCtx)return;const d={};document.querySelectorAll('#mF [data-k]').forEach(el=>{if(el.type==='checkbox')d[el.dataset.k]=el.checked;else d[el.dataset.k]=el.value.trim()});const{type,id}=mCtx;const _scv=scopeVid();if(_scv&&('vendedorId' in d))d.vendedorId=_scv;
 if(type==='permisos'){const u=S.usuarios.find(x=>x.id===mCtx.uid);if(u){if(!u.permisos)u.permisos={};const antes=PERMS.filter(p=>u.permisos[p]).map(p=>PLBL[p]).join(', ')||'ninguno';document.querySelectorAll('#mF input[type=checkbox][data-pk]').forEach(c=>u.permisos[c.dataset.pk]=c.checked);const despues=PERMS.filter(p=>u.permisos[p]).map(p=>PLBL[p]).join(', ')||'ninguno';log('Editó','Usuario','Permisos de '+u.nombre,{permisos:antes},{permisos:despues});sv();rA();cM();tst('Permisos actualizados')}return}
@@ -2001,7 +2044,7 @@ if(type==='waconfig'){
   if(modo==='meta')payload.meta={token:d.mtToken||'',phoneNumberId:d.mtPhone||'',appSecret:d.mtSecret||''};
   fetch(u+'/api/config',{method:'POST',headers:{'Content-Type':'application/json','x-api-key':S.config.apiKey||'','ngrok-skip-browser-warning':'true'},body:JSON.stringify(payload)})
    .then(r=>r.json()).then(j=>{
-     if(j&&j.ok){_srvCfg=null;loadSrvCfg();tst(modo==='meta'?'Modo API oficial activado':'Modo QR activado')}
+     if(j&&j.ok){_srvCfg=null;_srvCfgPedido=false;tst(modo==='meta'?'Modo API oficial activado':'Modo QR activado')}
      else tst('El servidor rechazó el cambio: '+((j&&j.error)||'error'))
    }).catch(()=>tst('No se pudo contactar al servidor'));
  }else tst('Falta la dirección del servidor');
@@ -2147,11 +2190,11 @@ function initWS(){
       if(d.type==='pong')return;
       if(d.type==='qr'){
         _wsQr=d.qr;_waOn=false;rWS();
-        if(document.getElementById('ovl').classList.contains('on')&&mCtx?.type==='waconfig')openWC();
+        if(document.getElementById('ovl').classList.contains('on')&&mCtx?.type==='waconfig'&&wcModo()!=='meta')openWC();
       }
       if(d.type==='connected'){
         _waOn=true;_waPhone=d.phone||'';_wsQr=null;rWS();tst('WhatsApp conectado ✓');
-        if(document.getElementById('ovl').classList.contains('on')&&mCtx?.type==='waconfig')openWC();
+        if(document.getElementById('ovl').classList.contains('on')&&mCtx?.type==='waconfig'&&wcModo()!=='meta')openWC();
       }
       if(d.type==='disconnected'){
         _waOn=false;_waPhone='';rWS();
