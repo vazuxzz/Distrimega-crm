@@ -1723,7 +1723,7 @@ cfm('¿Borrar TODAS las conversaciones ('+n+')? Esta acción no se puede deshace
  S.conversaciones=[];S.ui.wzAc=null;sv();rA();tst('Conversaciones borradas');
  // Vaciar el buffer del servidor para que no se recreen al recargar
  const _url=(WA_SERVER||S.config.serverUrl||'').trim();
- if(_url)fetch(_url+'/api/clear-buffer',{method:'POST',headers:{'x-api-key':S.config.apiKey||'','ngrok-skip-browser-warning':'true'}}).catch(()=>{});
+ if(_url&&modoWA()!=='meta')fetch(_url+'/api/clear-buffer',{method:'POST',headers:{'x-api-key':S.config.apiKey||'','ngrok-skip-browser-warning':'true'}}).catch(()=>{});
 },'Borrar todo')
 }
 function recibirMensaje(tel,nm,tx,at,wid){
@@ -1761,14 +1761,34 @@ S.conversaciones=[c,...S.conversaciones.filter(x=>x.id!==c.id)];
 sv();if(document.getElementById('v-wazzup').classList.contains('on')){rCv();if(S.ui.wzAc===c.id)rAC()}rSP();rLd();
 }
 function enviar(cId,tx,at,opts){opts=opts||{};const c=S.conversaciones.find(x=>x.id===cId);if(!c)return;if(!(tx||'').trim()&&!at)return;const vd=(isAdminView()&&S.ui.wzV!=='__all__'&&S.ui.wzV!=='__none__')?S.ui.wzV:c.vendedorId;c.mensajes.push({id:uid(),de:'vendedor',texto:(tx||'').trim(),ts:nI(),hora:nT(),vendedorId:vd,attachment:storeAtt(at),auto:!!opts.auto});c.ultimaActividad=nI();
-if(!opts.auto&&_waOn&&(WA_SERVER||S.config.serverUrl||'').trim()){const _url=(WA_SERVER||S.config.serverUrl).trim();const _at=at?{type:at.type,name:at.name,size:at.size,mime:at.mime,data:at.data}:null;fetch(_url+'/api/send',{method:'POST',headers:{'Content-Type':'application/json','x-api-key':S.config.apiKey||'','ngrok-skip-browser-warning':'true'},body:JSON.stringify({to:c.telefono,text:(tx||'').trim(),attachment:_at})}).then(r=>r.json()).then(j=>{if(!j.ok)console.warn('WA send error:',j.error)}).catch(e=>console.warn('WA send:',e));}
+if(!opts.auto){const _at=at?{type:at.type,name:at.name,size:at.size,mime:at.mime,data:at.data}:null;mandarWA(c.telefono,(tx||'').trim(),_at)}
 if(!opts.auto){log('Mensaje','Conversación','Respuesta a '+c.contactoNombre,null,{de:'vendedor',texto:(tx||'(archivo)').slice(0,80)})}if(!opts.auto&&!c.respondida){c.respondida=true;if(c.leadId){const l=S.leads.find(x=>x.id===c.leadId);if(l&&l.et==='Nuevo'){l.et='Respondido';log('Cambió estado','Lead',l.n+' (auto por respuesta)',{etapa:'Nuevo'},{etapa:'Respondido'})}}}
 S.conversaciones=[c,...S.conversaciones.filter(x=>x.id!==c.id)];sv();rCv();rAC();rLd();rD();rEst()}
 function rSP(){const t=S.conversaciones.reduce((s,c)=>s+(c.sinLeer||0),0);const p=document.getElementById('pWz');p.textContent=t||S.conversaciones.length;p.classList.toggle('on',S.conversaciones.length>0)}
 function mCR(){const id=S.ui.wzAc;if(!id)return;const c=S.conversaciones.find(x=>x.id===id);if(c&&c.sinLeer){c.sinLeer=0;sv();rCv();rSP()}}
 function rWS(){const adm=isAdminView();const own=isOwnerView();const s=document.getElementById('wVV');const c=S.ui.wzV||'__all__';s.innerHTML='<option value="__all__">Ver: todas</option>'+vAct().map(v=>`<option value="${v.id}">Ver como: ${esc(v.nombre)}</option>`).join('')+'<option value="__none__">Sin asignar</option>';s.value=c;s.style.display=own?'':'none';const cfg=document.getElementById('wCfgBtn');if(cfg)cfg.style.display=own?'':'none';const del=document.getElementById('wDelBtn');if(del)del.style.display=own?'':'none';const sim=document.getElementById('wSimBtn');if(sim)sim.style.display=own?'':'none';
 const tipo=S.ui.wzTipo||'cliente';const tc=document.getElementById('wtC'),tp=document.getElementById('wtP');if(tc)tc.classList.toggle('on',tipo==='cliente');if(tp)tp.classList.toggle('on',tipo==='proveedor');
-const st=document.getElementById('wSt');if(_waOn){st.classList.add('ok');st.textContent='● '+_waPhone}else if(WA_SERVER||S.config.serverUrl){st.classList.remove('ok');st.textContent='Conectando...'}else{st.classList.remove('ok');st.textContent='Sin servidor'}}
+const st=document.getElementById('wSt');
+if(_waOn){st.classList.add('ok');st.textContent='● '+_waPhone}
+else if(modoWA()==='meta'){st.classList.remove('ok');st.textContent=(_metaSt&&_metaSt.estado)?'API: '+_metaSt.estado:'API: conectando...'}
+else if(WA_SERVER||S.config.serverUrl){st.classList.remove('ok');st.textContent='Conectando...'}
+else{st.classList.remove('ok');st.textContent='Sin servidor'}}
+
+/* Manda un mensaje por WhatsApp: en modo API oficial va por la función de
+   Supabase; en modo QR, por el servidor de siempre. */
+function mandarWA(tel,texto,adjunto){
+  const cuerpo=JSON.stringify({to:tel,text:texto,attachment:adjunto});
+  if(modoWA()==='meta'){
+    return fetch(FN_WA+'/send',{method:'POST',headers:cabWA(),body:cuerpo})
+      .then(r=>r.json()).then(j=>{if(!j.ok){console.warn('WA send:',j.error);tst('No se pudo enviar: '+j.error)}})
+      .catch(e=>{console.warn('WA send:',e);tst('No se pudo enviar')});
+  }
+  const u=srvUrl();
+  if(!u||!_waOn)return Promise.resolve();
+  return fetch(u+'/api/send',{method:'POST',headers:cabWA(),body:cuerpo})
+    .then(r=>r.json()).then(j=>{if(!j.ok)console.warn('WA send error:',j.error)})
+    .catch(e=>console.warn('WA send:',e));
+}
 function setWzV(v){S.ui.wzV=v;S.ui.wzAc=null;sv();rCv();rAC()}
 function setWzTipo(t){S.ui.wzTipo=t;S.ui.wzAc=null;sv();rWS();rCv();rAC()}
 function gVC(){const tipo=S.ui.wzTipo||'cliente';const sc=scopeVid();const fv=S.ui.wzV||'__all__';const q=(document.getElementById('wSr')?.value||'').toLowerCase();return S.conversaciones.filter(c=>{if((c.tipo||'cliente')!==tipo)return false;if(sc){if(c.vendedorId!==sc)return false}else{if(fv==='__none__'){if(c.vendedorId)return false}else if(fv!=='__all__'){if(c.vendedorId!==fv)return false}}if(q)return(c.contactoNombre+' '+c.telefono).toLowerCase().includes(q);return true})}
@@ -1857,34 +1877,49 @@ document.getElementById('wCh').addEventListener('drop',e=>{
 
 /* SIMULAR / CONFIG */
 function openSim(){mCtx={type:'simular'};document.getElementById('mT').innerHTML='Simular <em>mensaje entrante</em>';document.getElementById('mS').innerHTML='Simula un WhatsApp entrante. Si es nuevo, crea un lead.';document.getElementById('mF').innerHTML=`<div class="fd"><label>Número de teléfono</label><input data-k="tel" placeholder="+595 981 000000" oninput="fT(this)"></div><div class="fd"><label>Nombre del contacto (opcional)</label><input data-k="nombre" placeholder="Nombre"></div><div class="fd"><label>Mensaje</label><textarea data-k="texto" placeholder="Hola! Necesito información..."></textarea></div>`;document.getElementById('ovl').classList.add('on')}
-let _srvCfg=null,_srvCfgErr='',_srvCfgPedido=false,_wcModo=null;
+let _srvCfg=null,_srvCfgErr='',_srvCfgPedido=false,_wcModo=null,_metaSt=null;
+/* Dirección de la función de WhatsApp que vive dentro de Supabase. Es la que
+   recibe los mensajes de Meta y la que usamos para mandarlos. */
+const FN_WA=SB_URL+'/functions/v1/whatsapp';
 function srvUrl(){return (WA_SERVER||S.config.serverUrl||'').trim()}
-function wcModo(){return _wcModo||(_srvCfg&&_srvCfg.provider)||'baileys'}
+function modoWA(){return S.config.apiProv==='meta'?'meta':'baileys'}
+function wcModo(){return _wcModo||modoWA()}
+function cabWA(){return {'Content-Type':'application/json','x-api-key':S.config.apiKey||'','ngrok-skip-browser-warning':'true'}}
+/* Pregunta a la función si el número de Meta está listo. */
+function checkMeta(){
+  if(modoWA()!=='meta')return;
+  fetch(FN_WA+'/status',{headers:cabWA()}).then(r=>r.json()).then(j=>{
+    _metaSt=j||null;
+    _waOn=!!(j&&j.connected);_waPhone=(j&&j.phone)||'';
+    rWS();
+  }).catch(()=>{_metaSt={ok:false,estado:'no responde'};_waOn=false;rWS()});
+}
 /* Pide al servidor cómo está configurado hoy (modo QR o API oficial).
    Si algo falla, guardamos el motivo para mostrarlo en pantalla en vez de
    dejar los datos vacíos sin explicación. */
 function loadSrvCfg(){
-  const u=srvUrl();
   const fin=()=>{if(document.getElementById('ovl').classList.contains('on')&&mCtx?.type==='waconfig')openWC()};
-  if(!u){_srvCfg=null;_srvCfgErr='No hay dirección de servidor configurada.';fin();return}
-  _srvCfgErr='Leyendo la configuración del servidor…';
-  fetch(u+'/api/config',{headers:{'x-api-key':S.config.apiKey||'','ngrok-skip-browser-warning':'true'}})
+  /* En modo QR no hace falta leer nada: el código llega solo por el servidor. */
+  if(wcModo()!=='meta'){_srvCfg={ok:true,provider:'baileys'};_srvCfgErr='';fin();return}
+  _srvCfgErr='Leyendo la configuración…';
+  fetch(FN_WA+'/config',{headers:cabWA()})
     .then(r=>{
-      if(r.status===401){_srvCfg=null;_srvCfgErr='La clave del servidor no coincide.';return null}
-      if(!r.ok){_srvCfg=null;_srvCfgErr='El servidor respondió con error '+r.status+'. Puede que todavía tenga la versión vieja.';return null}
+      if(r.status===401){_srvCfg=null;_srvCfgErr='La clave no coincide.';return null}
+      if(r.status===404){_srvCfg=null;_srvCfgErr='La función de WhatsApp todavía no está publicada en Supabase.';return null}
+      if(!r.ok){_srvCfg=null;_srvCfgErr='La función respondió con error '+r.status+'.';return null}
       return r.json();
     })
     .then(j=>{
       if(j===null)return;
       if(!j||!j.ok){_srvCfg=null;_srvCfgErr='El servidor devolvió una respuesta inesperada.';return}
-      if(!j.meta){_srvCfg=null;_srvCfgErr='Tu servidor todavía tiene la versión vieja: le falta la parte de Meta. Hay que actualizarlo.';return}
-      _srvCfg=j;_srvCfgErr='';
+      if(!j.meta){_srvCfg=null;_srvCfgErr='La función de WhatsApp respondió sin los datos de Meta.';return}
+      _srvCfg=j;_srvCfgErr='';checkMeta();
     })
-    .catch(()=>{_srvCfg=null;_srvCfgErr='No se pudo contactar al servidor. Fijate que esté encendido.'})
+    .catch(()=>{_srvCfg=null;_srvCfgErr='No se pudo contactar a la función de WhatsApp.'})
     .then(fin);
 }
 function recargarSrvCfg(){_srvCfg=null;_srvCfgPedido=true;loadSrvCfg();openWC()}
-function setWcModo(v){_wcModo=v;openWC()}
+function setWcModo(v){_wcModo=v;_srvCfg=null;_srvCfgErr='';_srvCfgPedido=false;openWC()}
 /* Copia el texto que se ve en pantalla, así no depende de comillas ni de cómo
    quedó escrito dentro del botón. */
 function copiarDe(id){
@@ -2030,7 +2065,7 @@ if(type==='lead2opp'){const l=S.leads.find(x=>x.id===mCtx.lid);if(!d.t){tst('Ing
 if(type==='opp2vt'){const o=S.opps.find(x=>x.id===mCtx.oid);const{items,total,desc}=gPD();if(!items.length){tst('Cargá productos');return}let c=S.clientes.find(x=>x.n.toLowerCase()===String(o.c).toLowerCase());if(!c){c={id:uid(),n:o.c||'Sin nombre',tel:d.tel||'',ciu:d.ciu||'',origen:'Contacto',vendedorId:o.vendedorId||'',creado:nI(),ventas:[]};S.clientes.unshift(c);log('Creó','Cliente',c.n+' (desde cierre de venta)',null,{nombre:c.n,origen:c.origen,vendedor:vN(c.vendedorId)})}c.ventas=c.ventas||[];c.ventas.push({desc,monto:total,fecha:d.fecha||tI(),productos:items});S.opps=S.opps.filter(x=>x.id!==o.id);S.recordatorios=S.recordatorios.filter(r=>r.oppId!==o.id);aN('g','Venta cerrada — '+c.n,desc+' · '+fGF(total));log('Cambió estado','Oportunidad',o.t+' → GANADA',{etapa:EOP[o.e]||''},{etapa:'Ganada (venta cerrada)'});log('Creó','Venta',c.n+' · '+desc,null,{cliente:c.n,total:fGF(total),productos:items.length});sv();rA();cM();tst('Venta cerrada');go('clientes');return}
 if(type==='simular'){if(!d.tel||!d.texto){tst('Ingresá teléfono y mensaje');return}const c=recibirMensaje(d.tel,d.nombre,d.texto);cM();tst('Mensaje recibido');if(c){go('wazzup');S.ui.wzAc=c.id;sv();setTimeout(()=>rAC(),50)}return}
 if(type==='waconfig'){
- const modo=_wcModo||(_srvCfg&&_srvCfg.provider)||'baileys';
+ const modo=wcModo();
  const mt=(_srvCfg&&_srvCfg.meta)||{};
  if(modo==='meta'){
   if(!d.mtPhone){tst('Falta el ID del número de teléfono');return}
@@ -2038,16 +2073,13 @@ if(type==='waconfig'){
  }
  const antes={modo:(_srvCfg&&_srvCfg.provider)||'baileys',distribucion:S.config.dist};
  Object.assign(S.config,{dist:d.dist||'aleatoria',autoLead:true,apiProv:modo,apiOn:modo!=='baileys'});
- const u=srvUrl();
- if(u){
-  const payload={provider:modo};
-  if(modo==='meta')payload.meta={token:d.mtToken||'',phoneNumberId:d.mtPhone||'',appSecret:d.mtSecret||''};
-  fetch(u+'/api/config',{method:'POST',headers:{'Content-Type':'application/json','x-api-key':S.config.apiKey||'','ngrok-skip-browser-warning':'true'},body:JSON.stringify(payload)})
+ if(modo==='meta'){
+  fetch(FN_WA+'/config',{method:'POST',headers:cabWA(),body:JSON.stringify({meta:{token:d.mtToken||'',phoneNumberId:d.mtPhone||'',appSecret:d.mtSecret||''}})})
    .then(r=>r.json()).then(j=>{
-     if(j&&j.ok){_srvCfg=null;_srvCfgPedido=false;tst(modo==='meta'?'Modo API oficial activado':'Modo QR activado')}
-     else tst('El servidor rechazó el cambio: '+((j&&j.error)||'error'))
-   }).catch(()=>tst('No se pudo contactar al servidor'));
- }else tst('Falta la dirección del servidor');
+     if(j&&j.ok){_srvCfg=null;_srvCfgPedido=false;tst('Modo API oficial activado');checkMeta()}
+     else tst('No se pudo guardar: '+((j&&j.error)||'error'))
+   }).catch(()=>tst('No se pudo contactar a la función de WhatsApp'));
+ }else{tst('Modo QR activado');if(!_ws)initWS()}
  log('Configuró','Configuración','Conexión de WhatsApp',antes,{modo,distribucion:S.config.dist});
  sv();cM();rWS();return}
 if(type==='usuario'){if(!d.nombre||!d.correo||!d.telefono){tst('Completá los campos básicos');return}if(!/^[^@]+@[^@]+\.[^@]+$/.test(d.correo)){tst('Correo inválido');return}if(!id&&!d.pass){tst('Ingresá contraseña');return}if(id){const u=S.usuarios.find(x=>x.id===id);const antes={nombre:u.nombre,correo:u.correo,telefono:u.telefono,rol:u.rol||'sin rol'};u.nombre=d.nombre;u.correo=d.correo;u.telefono=d.telefono;if(d.pass){if(d.pass.length<4){tst('Contraseña corta');return}u.passHash=hs(d.pass)}if(u.rol!=='owner'&&d.rol!==u.rol&&!(d.rol==='admin'&&!isOwner())){u.rol=d.rol;if(!u.permisos)u.permisos={};if(d.rol==='admin'){PERMS.forEach(p=>u.permisos[p]=true)}else if(d.rol==='vendedor'){PERMS.forEach(p=>u.permisos[p]=VEND_DEF_PERMS.includes(p))}}log('Editó','Usuario',u.nombre,antes,{nombre:u.nombre,correo:u.correo,telefono:u.telefono,rol:u.rol||'sin rol'})}else{if(d.pass.length<4){tst('Contraseña corta');return}if(S.usuarios.some(u=>u.correo.toLowerCase()===d.correo.toLowerCase())){tst('Correo ya registrado');return}if(d.rol==='admin'&&!isOwner())d.rol='';if(d.rol==='owner')d.rol='';const prm={};PERMS.forEach(p=>prm[p]=(d.rol==='admin')||(d.rol==='vendedor'&&VEND_DEF_PERMS.includes(p)));S.usuarios.unshift({id:uid(),nombre:d.nombre,correo:d.correo,telefono:d.telefono,passHash:hs(d.pass),rol:d.rol||'',permisos:prm,bienvenida:{activo:false,texto:''},creado:nI(),activo:true});log('Creó','Usuario',d.nombre,null,{nombre:d.nombre,correo:d.correo,rol:d.rol||'sin rol'})}sv();rA();cM();tst(id?'Actualizado':'Registrado');return}
@@ -2173,6 +2205,8 @@ let _ws=null,_waOn=false,_waPhone='',_wsQr=null,_wsRetry=null;
 
 function initWS(){
   clearTimeout(_wsRetry);
+  /* En modo API oficial los mensajes llegan por la base, no por este canal. */
+  if(modoWA()==='meta'){checkMeta();return}
   const url=(WA_SERVER||S.config.serverUrl||'').trim();
   if(!url||_ws)return;
   const wsUrl=url.replace(/^https/,'wss').replace(/^http/,'ws');
@@ -2207,6 +2241,7 @@ function initWS(){
 }
 
 setTimeout(initWS,800);
+setInterval(()=>{if(modoWA()==='meta')checkMeta()},5*60*1000);
 
 /* Arrancamos al final, con todas las variables del archivo ya inicializadas:
    si se llama antes, rWS() lee _waOn y rompe el primer dibujado. */
