@@ -1857,27 +1857,71 @@ document.getElementById('wCh').addEventListener('drop',e=>{
 
 /* SIMULAR / CONFIG */
 function openSim(){mCtx={type:'simular'};document.getElementById('mT').innerHTML='Simular <em>mensaje entrante</em>';document.getElementById('mS').innerHTML='Simula un WhatsApp entrante. Si es nuevo, crea un lead.';document.getElementById('mF').innerHTML=`<div class="fd"><label>Número de teléfono</label><input data-k="tel" placeholder="+595 981 000000" oninput="fT(this)"></div><div class="fd"><label>Nombre del contacto (opcional)</label><input data-k="nombre" placeholder="Nombre"></div><div class="fd"><label>Mensaje</label><textarea data-k="texto" placeholder="Hola! Necesito información..."></textarea></div>`;document.getElementById('ovl').classList.add('on')}
+let _srvCfg=null,_wcModo=null;
+function srvUrl(){return (WA_SERVER||S.config.serverUrl||'').trim()}
+/* Pide al servidor cómo está configurado hoy (modo QR o API oficial). */
+function loadSrvCfg(){
+  const u=srvUrl();if(!u)return;
+  fetch(u+'/api/config',{headers:{'x-api-key':S.config.apiKey||'','ngrok-skip-browser-warning':'true'}})
+    .then(r=>r.json()).then(j=>{
+      if(!j||!j.ok)return;_srvCfg=j;
+      if(document.getElementById('ovl').classList.contains('on')&&mCtx?.type==='waconfig')openWC();
+    }).catch(()=>{});
+}
+function setWcModo(v){_wcModo=v;openWC()}
+function copiarTxt(t){
+  const ok=()=>tst('Copiado');
+  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(ok).catch(()=>tst('Copialo a mano'))}
+  else{const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();try{document.execCommand('copy');ok()}catch{tst('Copialo a mano')}a.remove()}
+}
 function openWC(){
   mCtx={type:'waconfig'};
-  const qrArea=(!_waOn&&(WA_SERVER||S.config.serverUrl||'').trim())
-    ?(()=>{const _u=esc((WA_SERVER||S.config.serverUrl).trim());
-      /* Si el servidor ya nos mandó el QR por WebSocket lo dibujamos directo:
-         así funciona aunque el servidor no permita mostrarse dentro de un iframe. */
-      const _img=(typeof _wsQr==='string'&&/^data:image\//.test(_wsQr))
-        ?`<img src="${esc(_wsQr)}" alt="Código QR de WhatsApp" style="width:100%;max-width:320px;border-radius:14px;background:#fff;padding:10px">`
-        :`<iframe src="${_u}/qr" style="width:100%;height:430px;border:1px solid var(--border);border-radius:14px;background:#fff" title="Código QR WhatsApp"></iframe>`;
-      return `<div style="text-align:center;padding:6px 0">${_img}<p style="font-size:11px;color:var(--txt3);margin-top:8px">¿No ves el código?</p><a href="${_u}/qr" target="_blank" rel="noopener" style="display:inline-block;margin-top:6px;padding:9px 14px;border:1px solid var(--wa);border-radius:12px;color:var(--wa);font-weight:600;font-size:13px;text-decoration:none">Abrir el QR en otra pestaña ↗</a></div>`})()
-    :_waOn
-    ?`<div style="display:flex;align-items:center;gap:10px;padding:12px 14px;background:rgba(37,211,102,.1);border:1px solid rgba(37,211,102,.35);border-radius:12px;margin-bottom:4px"><svg width="20" height="20" viewBox="0 0 24 24" fill="var(--wa)"><path d="M17.5 14.4c-.3-.1-1.8-.9-2-1-.3-.1-.5-.1-.7.1-.2.3-.8 1-.9 1.2-.2.2-.3.2-.6.1-.3-.1-1.3-.5-2.4-1.5-.9-.8-1.5-1.8-1.7-2.1-.2-.3 0-.5.1-.6.1-.1.3-.3.4-.5.1-.2.2-.3.3-.5.1-.2 0-.4 0-.5-.1-.1-.7-1.6-.9-2.2-.2-.6-.5-.5-.7-.5h-.6c-.2 0-.5.1-.8.4-.3.3-1 1-1 2.5s1.1 2.9 1.2 3.1c.1.2 2.1 3.2 5.1 4.5.7.3 1.3.5 1.7.6.7.2 1.4.2 1.9.1.6-.1 1.8-.7 2-1.4.2-.7.2-1.3.2-1.4-.1-.1-.3-.2-.6-.3zM12 2C6.5 2 2 6.5 2 12c0 1.8.5 3.5 1.3 5L2 22l5.2-1.4c1.4.8 3.1 1.3 4.8 1.3 5.5 0 10-4.5 10-10S17.5 2 12 2z"/></svg><div><div style="color:#fff;font-weight:500;font-size:13px">Conectado · ${esc(_waPhone)}</div><div style="font-size:11px;color:var(--txt3)">WhatsApp Web activo</div></div></div>`
-    :`<div style="padding:12px 14px;background:var(--panel);border:1px solid var(--border);border-radius:12px;font-size:12px;color:var(--txt3);margin-bottom:4px">Guardá la URL y la clave → el QR aparece acá automáticamente.</div>`;
-  document.getElementById('mT').innerHTML='Conectar <em>WhatsApp</em>';
-  document.getElementById('mS').textContent='Configurá tu servidor y escaneá el QR con tu teléfono.';
-  document.getElementById('mF').innerHTML=`${qrArea}
+  if(!_srvCfg)loadSrvCfg();
+  const modo=_wcModo||(_srvCfg&&_srvCfg.provider)||'baileys';
+  const mt=(_srvCfg&&_srvCfg.meta)||{};
 
+  /* Selector de modo: QR de siempre, o la API oficial de Meta. */
+  const selModo=`<div class="fd"><label>Modo de conexión</label><select onchange="setWcModo(this.value)">
+<option value="baileys" ${modo==='baileys'?'selected':''}>Código QR (WhatsApp Web)</option>
+<option value="meta" ${modo==='meta'?'selected':''}>API oficial de Meta (sin QR)</option>
+</select><div style="font-size:11px;color:var(--txt3);margin-top:6px">${modo==='meta'?'Conexión directa con Meta. No se escanea nada: se cargan los datos de tu cuenta de WhatsApp Business.':'Se vincula escaneando el código con el celular, como WhatsApp Web.'}</div></div>`;
+
+  /* Cartel de estado, igual en los dos modos. */
+  const conectado=`<div style="display:flex;align-items:center;gap:10px;padding:12px 14px;background:rgba(37,211,102,.1);border:1px solid rgba(37,211,102,.35);border-radius:12px;margin-bottom:4px"><svg width="20" height="20" viewBox="0 0 24 24" fill="var(--wa)"><path d="M17.5 14.4c-.3-.1-1.8-.9-2-1-.3-.1-.5-.1-.7.1-.2.3-.8 1-.9 1.2-.2.2-.3.2-.6.1-.3-.1-1.3-.5-2.4-1.5-.9-.8-1.5-1.8-1.7-2.1-.2-.3 0-.5.1-.6.1-.1.3-.3.4-.5.1-.2.2-.3.3-.5.1-.2 0-.4 0-.5-.1-.1-.7-1.6-.9-2.2-.2-.6-.5-.5-.7-.5h-.6c-.2 0-.5.1-.8.4-.3.3-1 1-1 2.5s1.1 2.9 1.2 3.1c.1.2 2.1 3.2 5.1 4.5.7.3 1.3.5 1.7.6.7.2 1.4.2 1.9.1.6-.1 1.8-.7 2-1.4.2-.7.2-1.3.2-1.4-.1-.1-.3-.2-.6-.3zM12 2C6.5 2 2 6.5 2 12c0 1.8.5 3.5 1.3 5L2 22l5.2-1.4c1.4.8 3.1 1.3 4.8 1.3 5.5 0 10-4.5 10-10S17.5 2 12 2z"/></svg><div><div style="color:#fff;font-weight:500;font-size:13px">Conectado · ${esc(_waPhone)}</div><div style="font-size:11px;color:var(--txt3)">${modo==='meta'?'API oficial de Meta':'WhatsApp Web activo'}</div></div></div>`;
+
+  let cuerpo;
+  if(modo==='meta'){
+    const est=_waOn?conectado
+      :`<div style="padding:12px 14px;background:var(--panel);border:1px solid var(--border);border-radius:12px;font-size:12px;color:var(--txt3);margin-bottom:4px">Sin conectar${mt.estado?' · '+esc(mt.estado):''}. Cargá los datos de abajo y guardá.</div>`;
+    const wh=mt.webhookUrl||(srvUrl()?srvUrl()+'/webhook/meta':'');
+    const vt=mt.verifyToken||'';
+    const fila=(et,val)=>`<div style="display:flex;align-items:center;gap:8px;margin-top:6px"><div style="flex:1;min-width:0"><div style="font-size:10px;color:var(--txt3);text-transform:uppercase;letter-spacing:.5px">${et}</div><div style="font-size:11px;color:#fff;word-break:break-all;font-family:ui-monospace,monospace">${esc(val||'—')}</div></div><button type="button" onclick="copiarTxt('${esc(val||'').replace(/'/g,"\\'")}')" style="flex:0 0 auto;padding:6px 10px;background:var(--panel2,rgba(255,255,255,.06));border:1px solid var(--border);border-radius:9px;color:var(--txt2,#bbb);cursor:pointer;font-family:inherit;font-size:11px">Copiar</button></div>`;
+    cuerpo=`${est}
+<div class="fd"><label>Token de acceso de Meta${mt.tieneToken?' · ya guardado':''}</label><input data-k="mtToken" type="password" autocomplete="off" placeholder="${mt.tieneToken?'Dejalo vacío para no cambiarlo':'Pegá acá el token permanente'}"></div>
+<div class="fd"><label>ID del número de teléfono</label><input data-k="mtPhone" value="${esc(mt.phoneNumberId||'')}" placeholder="Ej: 123456789012345"></div>
+<div class="fd"><label>Clave secreta de la aplicación (opcional)</label><input data-k="mtSecret" type="password" autocomplete="off" placeholder="${mt.tieneAppSecret?'Ya guardada · dejala vacía para no cambiarla':'Solo si querés más seguridad'}"></div>
+<div class="fd"><label>Pegá estos dos datos en el panel de Meta</label><div style="padding:10px 12px;background:var(--panel);border:1px solid var(--border);border-radius:12px">${fila('Dirección de devolución (Callback URL)',wh)}${fila('Palabra de verificación (Verify token)',vt)}</div><div style="font-size:11px;color:var(--txt3);margin-top:6px">Van en Meta → tu aplicación → WhatsApp → Configuración → Webhooks. Después activá el aviso de <b>messages</b>.</div></div>`;
+  }else{
+    const qrArea=(!_waOn&&srvUrl())
+      ?(()=>{const _u=esc(srvUrl());
+        /* Si el servidor ya nos mandó el QR por WebSocket lo dibujamos directo:
+           así funciona aunque el servidor no permita mostrarse dentro de un iframe. */
+        const _img=(typeof _wsQr==='string'&&/^data:image\//.test(_wsQr))
+          ?`<img src="${esc(_wsQr)}" alt="Código QR de WhatsApp" style="width:100%;max-width:320px;border-radius:14px;background:#fff;padding:10px">`
+          :`<iframe src="${_u}/qr" style="width:100%;height:430px;border:1px solid var(--border);border-radius:14px;background:#fff" title="Código QR WhatsApp"></iframe>`;
+        return `<div style="text-align:center;padding:6px 0">${_img}<p style="font-size:11px;color:var(--txt3);margin-top:8px">¿No ves el código?</p><a href="${_u}/qr" target="_blank" rel="noopener" style="display:inline-block;margin-top:6px;padding:9px 14px;border:1px solid var(--wa);border-radius:12px;color:var(--wa);font-weight:600;font-size:13px;text-decoration:none">Abrir el QR en otra pestaña ↗</a></div>`})()
+      :_waOn?conectado
+      :`<div style="padding:12px 14px;background:var(--panel);border:1px solid var(--border);border-radius:12px;font-size:12px;color:var(--txt3);margin-bottom:4px">Guardá la URL y la clave → el QR aparece acá automáticamente.</div>`;
+    cuerpo=qrArea;
+  }
+
+  document.getElementById('mT').innerHTML='Conectar <em>WhatsApp</em>';
+  document.getElementById('mS').textContent=modo==='meta'?'Elegí el modo y cargá los datos de tu cuenta de Meta.':'Elegí el modo y escaneá el QR con tu teléfono.';
+  document.getElementById('mF').innerHTML=`${selModo}${cuerpo}
 
 <div class="fd"><label>Distribución de mensajes</label><select data-k="dist"><option value="aleatoria" ${S.config.dist==='aleatoria'?'selected':''}>Aleatoria</option><option value="equitativa" ${S.config.dist==='equitativa'?'selected':''}>Equitativa</option></select></div>
 
-${_waOn?`<button type="button" style="width:100%;padding:10px;margin-top:4px;background:rgba(255,92,92,.1);border:1px solid rgba(255,92,92,.3);border-radius:12px;color:var(--red);cursor:pointer;font-family:inherit;font-size:13px" onclick="logoutWA()">Desvincular WhatsApp</button>`:''}`;
+${(_waOn&&modo==='baileys')?`<button type="button" style="width:100%;padding:10px;margin-top:4px;background:rgba(255,92,92,.1);border:1px solid rgba(255,92,92,.3);border-radius:12px;color:var(--red);cursor:pointer;font-family:inherit;font-size:13px" onclick="logoutWA()">Desvincular WhatsApp</button>`:''}`;
   document.getElementById('ovl').classList.add('on');
 }
 function logoutWA(){
@@ -1933,7 +1977,7 @@ else if(type==='producto'){if(e){const a=S.productos;src=a.find(x=>x.id===id)||{
 else if(type==='proveedor'){if(e){const a=S.proveedores;src=a.find(x=>x.id===id)||{}}t=e?'Editar <em>proveedor</em>':'Nuevo <em>proveedor</em>';s=e?'Modificá los datos.':'Cargá un proveedor.';f=`<div class="fd"><label>Nombre del contacto</label><input data-k="nombre" value="${esc(src.nombre||'')}"></div><div class="fd"><label>Empresa</label><input data-k="empresa" value="${esc(src.empresa||'')}"></div><div class="fd"><label>Teléfono</label><input data-k="tel" value="${esc(src.tel||'')}" placeholder="+595..." oninput="fT(this)"></div><div class="fd"><label>Vendedor a cargo</label>${vSel(src.vendedorId)}</div>`}
 document.getElementById('mT').innerHTML=t;document.getElementById('mS').textContent=s;document.getElementById('mF').innerHTML=f;if(type==='cliente'&&!e){pR=[];aPR()}document.getElementById('ovl').classList.add('on')
 }
-function cM(){document.getElementById('ovl').classList.remove('on');mCtx=null;pR=[]}
+function cM(){document.getElementById('ovl').classList.remove('on');mCtx=null;pR=[];_wcModo=null}
 document.getElementById('ovl').addEventListener('click',e=>{if(e.target.id==='ovl')cM()});
 document.getElementById('mSv').onclick=()=>{if(!mCtx)return;const d={};document.querySelectorAll('#mF [data-k]').forEach(el=>{if(el.type==='checkbox')d[el.dataset.k]=el.checked;else d[el.dataset.k]=el.value.trim()});const{type,id}=mCtx;const _scv=scopeVid();if(_scv&&('vendedorId' in d))d.vendedorId=_scv;
 if(type==='permisos'){const u=S.usuarios.find(x=>x.id===mCtx.uid);if(u){if(!u.permisos)u.permisos={};const antes=PERMS.filter(p=>u.permisos[p]).map(p=>PLBL[p]).join(', ')||'ninguno';document.querySelectorAll('#mF input[type=checkbox][data-pk]').forEach(c=>u.permisos[c.dataset.pk]=c.checked);const despues=PERMS.filter(p=>u.permisos[p]).map(p=>PLBL[p]).join(', ')||'ninguno';log('Editó','Usuario','Permisos de '+u.nombre,{permisos:antes},{permisos:despues});sv();rA();cM();tst('Permisos actualizados')}return}
@@ -1942,7 +1986,27 @@ if(type==='lead2cli'){const l=S.leads.find(x=>x.id===mCtx.lid);const{items,total
 if(type==='lead2opp'){const l=S.leads.find(x=>x.id===mCtx.lid);if(!d.t){tst('Ingresá un título');return}const op={id:uid(),t:d.t,c:l.n,m:pN(d.m),e:parseInt(d.e)||0,vendedorId:l.vendedorId||'',fechaSeguimiento:d.fs||'',creado:nI()};S.opps.unshift(op);if(d.fs){S.recordatorios.push({id:uid(),t:'Retomar contacto con '+l.n,cliente:d.t,fecha:d.fs,oppId:op.id,hecho:false});aN('b','Seguimiento programado','Retomar a '+l.n+' el '+new Date(d.fs+'T00:00').toLocaleDateString('es-PY'))}if(l.conversacionId){const c=S.conversaciones.find(x=>x.id===l.conversacionId);if(c)c.leadId=null}S.leads=S.leads.filter(x=>x.id!==l.id);log('Convirtió','Oportunidad',l.n+' (lead → oportunidad): '+d.t,{tipo:'Lead'},{tipo:'Oportunidad',titulo:d.t,monto:fGF(pN(d.m))});sv();rA();cM();tst('Pasado a oportunidad');go('oportunidades');return}
 if(type==='opp2vt'){const o=S.opps.find(x=>x.id===mCtx.oid);const{items,total,desc}=gPD();if(!items.length){tst('Cargá productos');return}let c=S.clientes.find(x=>x.n.toLowerCase()===String(o.c).toLowerCase());if(!c){c={id:uid(),n:o.c||'Sin nombre',tel:d.tel||'',ciu:d.ciu||'',origen:'Contacto',vendedorId:o.vendedorId||'',creado:nI(),ventas:[]};S.clientes.unshift(c);log('Creó','Cliente',c.n+' (desde cierre de venta)',null,{nombre:c.n,origen:c.origen,vendedor:vN(c.vendedorId)})}c.ventas=c.ventas||[];c.ventas.push({desc,monto:total,fecha:d.fecha||tI(),productos:items});S.opps=S.opps.filter(x=>x.id!==o.id);S.recordatorios=S.recordatorios.filter(r=>r.oppId!==o.id);aN('g','Venta cerrada — '+c.n,desc+' · '+fGF(total));log('Cambió estado','Oportunidad',o.t+' → GANADA',{etapa:EOP[o.e]||''},{etapa:'Ganada (venta cerrada)'});log('Creó','Venta',c.n+' · '+desc,null,{cliente:c.n,total:fGF(total),productos:items.length});sv();rA();cM();tst('Venta cerrada');go('clientes');return}
 if(type==='simular'){if(!d.tel||!d.texto){tst('Ingresá teléfono y mensaje');return}const c=recibirMensaje(d.tel,d.nombre,d.texto);cM();tst('Mensaje recibido');if(c){go('wazzup');S.ui.wzAc=c.id;sv();setTimeout(()=>rAC(),50)}return}
-if(type==='waconfig'){const antes={serverUrl:S.config.serverUrl||'—',distribucion:S.config.dist,autoLead:S.config.autoLead?'sí':'no'};const urlChanged=false;Object.assign(S.config,{dist:d.dist||'aleatoria',autoLead:true});log('Configuró','Configuración','Servidor WhatsApp',antes,{serverUrl:S.config.serverUrl||'—',distribucion:S.config.dist,autoLead:S.config.autoLead?'sí':'no'});sv();cM();rWS();if(urlChanged){if(_ws){try{_ws.close()}catch{}_ws=null}_waOn=false;_waPhone='';_wsQr=null;initWS()}tst('Configuración guardada');return}
+if(type==='waconfig'){
+ const modo=_wcModo||(_srvCfg&&_srvCfg.provider)||'baileys';
+ const mt=(_srvCfg&&_srvCfg.meta)||{};
+ if(modo==='meta'){
+  if(!d.mtPhone){tst('Falta el ID del número de teléfono');return}
+  if(!d.mtToken&&!mt.tieneToken){tst('Falta el token de Meta');return}
+ }
+ const antes={modo:(_srvCfg&&_srvCfg.provider)||'baileys',distribucion:S.config.dist};
+ Object.assign(S.config,{dist:d.dist||'aleatoria',autoLead:true,apiProv:modo,apiOn:modo!=='baileys'});
+ const u=srvUrl();
+ if(u){
+  const payload={provider:modo};
+  if(modo==='meta')payload.meta={token:d.mtToken||'',phoneNumberId:d.mtPhone||'',appSecret:d.mtSecret||''};
+  fetch(u+'/api/config',{method:'POST',headers:{'Content-Type':'application/json','x-api-key':S.config.apiKey||'','ngrok-skip-browser-warning':'true'},body:JSON.stringify(payload)})
+   .then(r=>r.json()).then(j=>{
+     if(j&&j.ok){_srvCfg=null;loadSrvCfg();tst(modo==='meta'?'Modo API oficial activado':'Modo QR activado')}
+     else tst('El servidor rechazó el cambio: '+((j&&j.error)||'error'))
+   }).catch(()=>tst('No se pudo contactar al servidor'));
+ }else tst('Falta la dirección del servidor');
+ log('Configuró','Configuración','Conexión de WhatsApp',antes,{modo,distribucion:S.config.dist});
+ sv();cM();rWS();return}
 if(type==='usuario'){if(!d.nombre||!d.correo||!d.telefono){tst('Completá los campos básicos');return}if(!/^[^@]+@[^@]+\.[^@]+$/.test(d.correo)){tst('Correo inválido');return}if(!id&&!d.pass){tst('Ingresá contraseña');return}if(id){const u=S.usuarios.find(x=>x.id===id);const antes={nombre:u.nombre,correo:u.correo,telefono:u.telefono,rol:u.rol||'sin rol'};u.nombre=d.nombre;u.correo=d.correo;u.telefono=d.telefono;if(d.pass){if(d.pass.length<4){tst('Contraseña corta');return}u.passHash=hs(d.pass)}if(u.rol!=='owner'&&d.rol!==u.rol&&!(d.rol==='admin'&&!isOwner())){u.rol=d.rol;if(!u.permisos)u.permisos={};if(d.rol==='admin'){PERMS.forEach(p=>u.permisos[p]=true)}else if(d.rol==='vendedor'){PERMS.forEach(p=>u.permisos[p]=VEND_DEF_PERMS.includes(p))}}log('Editó','Usuario',u.nombre,antes,{nombre:u.nombre,correo:u.correo,telefono:u.telefono,rol:u.rol||'sin rol'})}else{if(d.pass.length<4){tst('Contraseña corta');return}if(S.usuarios.some(u=>u.correo.toLowerCase()===d.correo.toLowerCase())){tst('Correo ya registrado');return}if(d.rol==='admin'&&!isOwner())d.rol='';if(d.rol==='owner')d.rol='';const prm={};PERMS.forEach(p=>prm[p]=(d.rol==='admin')||(d.rol==='vendedor'&&VEND_DEF_PERMS.includes(p)));S.usuarios.unshift({id:uid(),nombre:d.nombre,correo:d.correo,telefono:d.telefono,passHash:hs(d.pass),rol:d.rol||'',permisos:prm,bienvenida:{activo:false,texto:''},creado:nI(),activo:true});log('Creó','Usuario',d.nombre,null,{nombre:d.nombre,correo:d.correo,rol:d.rol||'sin rol'})}sv();rA();cM();tst(id?'Actualizado':'Registrado');return}
 if(type==='asignarAdmin'){if(!d.userId){tst('Elegí un usuario');return}const u=S.usuarios.find(x=>x.id===d.userId);if(u){const antes=u.rol||'sin rol';u.rol='admin';if(!u.permisos)u.permisos={};PERMS.forEach(p=>u.permisos[p]=true);log('Asignó','Usuario',u.nombre+' → Administrador',{rol:antes},{rol:'admin'});sv();rA();cM();tst('Administrador asignado')}return}
 if(type==='asignarVend'){if(!d.userId){tst('Elegí un usuario');return}const u=S.usuarios.find(x=>x.id===d.userId);if(u){if(u.rol==='owner'){tst('No se puede cambiar el rol del dueño');return}const antes=u.rol||'sin rol';u.rol='vendedor';if(!u.permisos)u.permisos={};PERMS.forEach(p=>u.permisos[p]=VEND_DEF_PERMS.includes(p));log('Asignó','Usuario',u.nombre+' → Vendedor',{rol:antes},{rol:'vendedor'});sv();rA();cM();tst('Vendedor asignado · configurá sus permisos')}return}
