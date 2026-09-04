@@ -914,6 +914,16 @@ function detectChanges(){
 /* Borrado explícito: lo llaman las pantallas que eliminan de verdad. */
 function markDeleted(k,ids){if(!DB_MAP[k])return;const del=pendSet(k,'del');const up=pendSet(k,'up');[].concat(ids).forEach(id=>{if(!id)return;del.add(id);up.delete(id);if(_baseSig[k])_baseSig[k].delete(id)});pendWrite(k,'del',del);pendWrite(k,'up',up);pendSave()}
 
+/* Guardamos el último problema de cada tabla, para poder decir en pantalla
+   qué es exactamente lo que no anda en vez de un "sin conexión" a secas. */
+const _fallos={lee:{},esc:{}};
+function anotarFalla(tipo,k,msg){if(msg)_fallos[tipo][k]=String(msg);else delete _fallos[tipo][k]}
+function listaFallas(){
+ const out=[];
+ Object.keys(_fallos.lee).forEach(k=>out.push('No se puede leer '+((DB_MAP[k]||{}).tb||k)+': '+_fallos.lee[k]));
+ Object.keys(_fallos.esc).forEach(k=>out.push('No se puede guardar '+((DB_MAP[k]||{}).tb||k)+': '+_fallos.esc[k]));
+ return out;
+}
 const DB_TIMEOUT=25000;
 function pTimeout(pr,ms,label){return Promise.race([Promise.resolve(pr),new Promise((_,rj)=>setTimeout(()=>rj(new Error('tiempo agotado ('+label+')')),ms))])}
 
@@ -932,7 +942,7 @@ function paintSync(){
   cargando:['#8a8f98','Conectando con la nube…'],
   ok:['#1e9e5a','Todo guardado en la nube'],
   guardando:['#c98a00','Guardando '+p+' cambio'+(p===1?'':'s')+'…'],
-  local:['#d14343','Sin conexión — '+p+' cambio'+(p===1?'':'s')+' sin subir. Tocá para reintentar'],
+  local:['#d14343','Sin conexión — '+p+' cambio'+(p===1?'':'s')+' sin subir'+(_syncMsg?' ('+_syncMsg+')':'')+'. Tocá para reintentar'],
   error:['#d14343',(_syncMsg||'Error al guardar')+' — tocá para reintentar']
  };
  const[c,t]=map[_syncState]||map.cargando;
@@ -956,8 +966,8 @@ async function fetchAll(){
   let q=SB.from(m.tb).select('*');
   if(k==='audit')q=q.order('ts',{ascending:false}).limit(CAP.audit);
   else if(k==='notif')q=q.order('creado',{ascending:false}).limit(CAP.notif);
-  try{const{data,error}=await pTimeout(q,DB_TIMEOUT,m.tb);if(error){console.warn('lectura '+k+':',error.message);return null}return data||[]}
-  catch(e){console.warn('lectura '+k+':',e.message);return null}
+  try{const{data,error}=await pTimeout(q,DB_TIMEOUT,m.tb);if(error){console.warn('lectura '+k+':',error.message);anotarFalla('lee',k,error.message);return null}anotarFalla('lee',k,'');return data||[]}
+  catch(e){console.warn('lectura '+k+':',e.message);anotarFalla('lee',k,e.message);return null}
  }));
  /* Antes bastaba con que UNA tabla fallara (lenta, pesada o con error) para
     dar todo por perdido: el equipo quedaba "sin conexión" para siempre y no
@@ -1225,8 +1235,9 @@ function dbSync(){
      const listos=[];
      for(const[lote,loteIds]of lotear(filas,ids)){
       const{error}=await SB.from(m.tb).upsert(lote,{onConflict:'id'});
-      if(error){fallo=fallo||error.message;console.warn('guardar '+k+':',error.message)}
+      if(error){fallo=fallo||error.message;anotarFalla('esc',k,error.message);console.warn('guardar '+k+':',error.message)}
       else{
+       anotarFalla('esc',k,'');
        loteIds.forEach((id,j)=>{listos.push(id);if(_baseSig[k])_baseSig[k].set(id,JSON.stringify(lote[j]))});pendConfirmado(k,'up',loteIds);
       }
      }
@@ -1538,6 +1549,8 @@ function rDiag(){
   ? linea('#1e9e5a','Aviso instantáneo funcionando: los cambios de otros equipos llegan al momento')
   : linea('#c98a00','Aviso instantáneo sin confirmar: los cambios de otros equipos tardan hasta 15 segundos en aparecer');
  h+='<div style="color:var(--txt3);margin-top:6px">Usuarios en la nube: '+(S.usuarios||[]).length+' \u00b7 Clientes: '+(S.clientes||[]).length+' \u00b7 Leads: '+(S.leads||[]).length+'</div>';
+ const fs=listaFallas();
+ if(fs.length)h+='<div style="color:#d14343;margin-top:6px">'+fs.map(t=>'\u2022 '+esc(t)).join('<br>')+'</div>';
  if(!_rtProbado)h+='<div style="color:var(--txt3);margin-top:6px">Si querés que sea instantáneo, en Supabase hay que activar la r\u00e9plica (una opci\u00f3n del servidor) de las tablas del CRM. El CRM funciona igual sin eso.</div>';
  el.innerHTML=h;
 }
