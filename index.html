@@ -914,7 +914,7 @@ function detectChanges(){
 /* Borrado explícito: lo llaman las pantallas que eliminan de verdad. */
 function markDeleted(k,ids){if(!DB_MAP[k])return;const del=pendSet(k,'del');const up=pendSet(k,'up');[].concat(ids).forEach(id=>{if(!id)return;del.add(id);up.delete(id);if(_baseSig[k])_baseSig[k].delete(id)});pendWrite(k,'del',del);pendWrite(k,'up',up);pendSave()}
 
-const DB_TIMEOUT=15000;
+const DB_TIMEOUT=25000;
 function pTimeout(pr,ms,label){return Promise.race([Promise.resolve(pr),new Promise((_,rj)=>setTimeout(()=>rj(new Error('tiempo agotado ('+label+')')),ms))])}
 
 /* ------------------------------------------------------------------
@@ -959,9 +959,13 @@ async function fetchAll(){
   try{const{data,error}=await pTimeout(q,DB_TIMEOUT,m.tb);if(error){console.warn('lectura '+k+':',error.message);return null}return data||[]}
   catch(e){console.warn('lectura '+k+':',e.message);return null}
  }));
- /* Todo o nada: si alguna tabla falla no pisamos el estado con datos a medias. */
- if(res.some(r=>r===null))return null;
- const out={};DB_KEYS.forEach((k,i)=>{out[k]=res[i].map(DB_MAP[k].in)});
+ /* Antes bastaba con que UNA tabla fallara (lenta, pesada o con error) para
+    dar todo por perdido: el equipo quedaba "sin conexión" para siempre y no
+    subía nada. Ahora solo es "sin conexión" si no contestó ninguna tabla;
+    las que fallaron se dejan como están y se reintentan después. */
+ if(res.every(r=>r===null))return null;
+ const out={_faltan:[]};
+ DB_KEYS.forEach((k,i)=>{if(res[i]===null)out._faltan.push(k);else out[k]=res[i].map(DB_MAP[k].in)});
  try{const{data:cfg,error}=await pTimeout(SB.from('configuracion').select('*').eq('id','main').maybeSingle(),DB_TIMEOUT,'configuracion');
   if(!error&&cfg)out._cfg=cfg}
  catch(e){console.warn('lectura configuracion:',e.message)}
@@ -972,6 +976,8 @@ async function fetchAll(){
    Así nunca se pierde lo que se cargó mientras la nube estaba caída o lenta. */
 function mergeCloud(cloud){
  DB_KEYS.forEach(k=>{
+  /* Tabla que no contestó: la dejamos tal cual está en el equipo. */
+  if(!Array.isArray(cloud[k]))return;
   const up=pendSet(k,'up');const del=pendSet(k,'del');
   const locales=new Map();(S[k]||[]).forEach(o=>locales.set(o.id,o));
   const filas=cloud[k].filter(r=>!del.has(r.id));
@@ -991,9 +997,14 @@ function mergeCloud(cloud){
  if(c&&!PEND.cfg){
   S.config={miWa:c.mi_wa||'',autoLead:c.auto_lead!==false,dist:c.distribucion||'aleatoria',apiKey:c.api_key||(S.config&&S.config.apiKey)||'distrimega-2024',serverUrl:(S.config&&S.config.serverUrl)||'',apiProv:c.api_prov||'',apiOn:!!c.api_on};
  }
- /* La referencia es lo que vino de la nube; lo pendiente sigue pendiente. */
- _baseSig={};
- DB_KEYS.forEach(k=>{const m=new Map();cloud[k].forEach(r=>{if(!pendSet(k,'up').has(r.id))m.set(r.id,rowSig(k,r))});_baseSig[k]=m});
+ /* La referencia es lo que vino de la nube; lo pendiente sigue pendiente.
+    Las tablas que no contestaron conservan su referencia anterior, para que
+    no se marquen como "cambiadas" y se vuelvan a subir sin motivo. */
+ DB_KEYS.forEach(k=>{
+  if(!Array.isArray(cloud[k]))return;
+  const m=new Map();cloud[k].forEach(r=>{if(!pendSet(k,'up').has(r.id))m.set(r.id,rowSig(k,r))});
+  _baseSig[k]=m;
+ });
  if(!PEND.cfg)_cfgSig=JSON.stringify(cfgRow());
 }
 
@@ -1032,6 +1043,8 @@ let _retryMs=4000;
 function onOffline(msg){
  _dbReady=false;
  setSync(pendCount()?'local':'error',msg);
+ /* La lectura falló, pero la escritura puede andar: no dejamos de intentar. */
+ if(pendCount()&&(SB||ensureClient())){clearTimeout(_syncT);_syncT=setTimeout(dbSync,1000)}
  clearTimeout(_pullT);
  _pullT=setTimeout(()=>{reconectar(false)},_retryMs);
  _retryMs=Math.min(_retryMs*2,60000);
@@ -1045,6 +1058,8 @@ async function reconectar(manual){
  let ok=false;
  try{ok=await pTimeout(pullCloud(),DB_TIMEOUT+8000,'reconexión')}catch(e){console.warn('reconectar:',e.message);onOffline('La nube no responde')}
  _reconectando=false;
+ /* Aunque no se haya podido leer, probamos subir lo pendiente. */
+ if(pendCount())dbSync();
  if(ok){try{paintUI()}catch(e){console.error(e)}}
  return ok
 }
@@ -1147,35 +1162,56 @@ async function refreshFromCloud(force){
    Solo se da por guardado lo que el servidor confirma sin error.
    ------------------------------------------------------------------ */
 let _syncT=null,_syncing=false,_syncDirty=false;
+/* Lotes chicos y limitados por peso: una conversación con muchos mensajes
+   puede pesar megas, y un lote gigante hace fallar el envío entero. */
+function lotear(filas,ids){
+ const out=[];let lote=[],loteIds=[],peso=0;
+ for(let i=0;i<filas.length;i++){
+  const p=(()=>{try{return JSON.stringify(filas[i]).length}catch{return 1000}})();
+  if(lote.length&&(lote.length>=100||peso+p>400000)){out.push([lote,loteIds]);lote=[];loteIds=[];peso=0}
+  lote.push(filas[i]);loteIds.push(ids[i]);peso+=p;
+ }
+ if(lote.length)out.push([lote,loteIds]);
+ return out;
+}
 function dbSync(){
  if(_syncing){_syncDirty=true;return}
- if(!_dbReady||!SB){setSync(pendCount()?'local':'ok');return}
+ /* Subimos aunque la LECTURA de la nube esté fallando: escribir y leer son
+    cosas distintas, y antes un error de lectura dejaba los cambios trabados. */
+ if(!SB&&!ensureClient()){setSync(pendCount()?'local':'ok');return}
  if(!pendCount()){setSync('ok');return}
  _syncing=true;_syncDirty=false;setSync('guardando');
  (async()=>{
-  let fallo='';
+  let fallo='';let hubo=false;
   try{
    if(PEND.cfg){
     const row=cfgRow();
     const{error}=await SB.from('configuracion').upsert(row,{onConflict:'id'});
-    if(error){fallo=error.message}else{PEND.cfg=false;_cfgSig=JSON.stringify(row)}
+    if(error){fallo=error.message}else{PEND.cfg=false;_cfgSig=JSON.stringify(row);hubo=true}
    }
    for(const k of DB_KEYS){
     const m=DB_MAP[k];
     const del=pendSet(k,'del');
     if(del.size){
-     const ids=[...del];
-     for(let i=0;i<ids.length;i+=200){
-      const lote=ids.slice(i,i+200);
+     const ids=[...del];const listos=[];
+     for(let i=0;i<ids.length;i+=100){
+      const lote=ids.slice(i,i+100);
       const{error}=await SB.from(m.tb).delete().in('id',lote);
-      if(error){fallo=fallo||error.message}else{lote.forEach(id=>del.delete(id));pendConfirmado(k,'del',lote)}
+      if(error){fallo=fallo||error.message}else{lote.forEach(id=>listos.push(id));pendConfirmado(k,'del',lote)}
      }
-     pendWrite(k,'del',del);
+     /* Releemos la cola: pudo crecer mientras subíamos. */
+     const delAhora=pendSet(k,'del');listos.forEach(id=>delAhora.delete(id));
+     pendWrite(k,'del',delAhora);
+     if(listos.length)hubo=true;
     }
     const up=pendSet(k,'up');
     if(up.size){
      const porId=new Map();(S[k]||[]).forEach(o=>porId.set(o.id,o));
      const filas=[];const ids=[];
+     /* Filas anotadas que ya no existen en ningún lado (por ejemplo, historial
+        recortado por falta de espacio). Si no se sacan de la cola, el cartel
+        muestra para siempre cambios que nunca se van a poder subir. */
+     const huerfanos=[];
      let vecino;
      up.forEach(id=>{
       let o=porId.get(id);
@@ -1184,25 +1220,42 @@ function dbSync(){
        const arr=vecino[k];
        if(Array.isArray(arr))o=arr.find(x=>x&&x.id===id);
       }
-      if(o){filas.push(m.out(o));ids.push(id)}else up.delete(id)
+      if(o){filas.push(m.out(o));ids.push(id)}else huerfanos.push(id)
      });
-     for(let i=0;i<filas.length;i+=300){
-      const lote=filas.slice(i,i+300);const loteIds=ids.slice(i,i+300);
+     const listos=[];
+     for(const[lote,loteIds]of lotear(filas,ids)){
       const{error}=await SB.from(m.tb).upsert(lote,{onConflict:'id'});
       if(error){fallo=fallo||error.message;console.warn('guardar '+k+':',error.message)}
       else{
-       loteIds.forEach((id,j)=>{up.delete(id);if(_baseSig[k])_baseSig[k].set(id,JSON.stringify(lote[j]))});pendConfirmado(k,'up',loteIds);
+       loteIds.forEach((id,j)=>{listos.push(id);if(_baseSig[k])_baseSig[k].set(id,JSON.stringify(lote[j]))});pendConfirmado(k,'up',loteIds);
       }
      }
-     pendWrite(k,'up',up);
+     /* Releemos la cola: si se editó algo mientras subíamos, sigue anotado. */
+     const upAhora=pendSet(k,'up');
+     listos.forEach(id=>upAhora.delete(id));
+     up.forEach(id=>{if(listos.indexOf(id)<0&&huerfanos.indexOf(id)<0)upAhora.add(id)});
+     const vivos=new Set((S[k]||[]).map(o=>o.id));
+     const perdidas=huerfanos.filter(id=>!vivos.has(id));
+     perdidas.forEach(id=>upAhora.delete(id));
+     /* También las damos por cerradas, si no vuelven a aparecer solas al
+        mezclar la cola guardada en el navegador y el cartel nunca baja. */
+     if(perdidas.length)pendConfirmado(k,'up',perdidas);
+     pendWrite(k,'up',upAhora);
+     if(listos.length)hubo=true;
     }
    }
   }catch(e){fallo=fallo||(e&&e.message)||'error de red'}
+  /* Lo que se editó mientras subíamos ya no coincide con la referencia:
+     lo volvemos a anotar acá para que no quede sin subir. */
+  try{detectChanges()}catch{}
   pendSave();
   _syncing=false;
+  /* Si el servidor aceptó aunque sea una escritura, estamos conectados:
+     puede que solo falle la lectura de alguna tabla pesada. */
+  if(hubo&&!_dbReady){_dbReady=true;_retryMs=4000;setTimeout(()=>refreshFromCloud(true),0)}
   const quedan=pendCount();
   if(fallo){
-   setSync('error','No se pudo guardar: '+fallo);
+   setSync(quedan?'error':'ok','No se pudo guardar: '+fallo);
    clearTimeout(_syncT);_syncT=setTimeout(dbSync,Math.min(_retryMs,30000));
    _retryMs=Math.min(_retryMs*2,60000);
   }else if(quedan||_syncDirty){
@@ -1240,7 +1293,7 @@ function sv(){
  /* Anotamos el cambio SIEMPRE, esté o no la nube disponible. */
  const hay=detectChanges();
  if(!hay&&!pendCount()){if(_dbReady)setSync('ok');return}
- if(_dbReady&&SB){clearTimeout(_syncT);_syncT=setTimeout(dbSync,600);setSync('guardando')}
+ if(SB||ensureClient()){clearTimeout(_syncT);_syncT=setTimeout(dbSync,600);setSync('guardando')}
  else setSync('local');
 }
 let _escribiendoLocal=false;
@@ -1292,17 +1345,17 @@ async function bootstrap(){
  /* 2) Después traemos la nube y volvemos a pintar. */
  let ok=false;
  try{ok=await pTimeout(pullCloud(),DB_TIMEOUT+8000,'inicio')}catch(e){console.warn('inicio:',e.message);onOffline('La nube no respondió a tiempo')}
- if(!ok)return;
+ if(!ok){if(pendCount())dbSync();return}
  try{paintUI()}catch(e){console.error('Error al pintar tras cargar la nube:',e)}
 }
 /* Al volver a la pestaña o al recuperar internet, releemos la nube. */
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){if(_dbReady)refreshFromCloud(false);else reconectar(false);if(pendCount())dbSync()}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){if(pendCount())dbSync();if(_dbReady)refreshFromCloud(false);else reconectar(false)}});
 window.addEventListener('online',()=>{reconectar(true)});
 window.addEventListener('offline',()=>{_dbReady=false;setSync('local','Sin internet')});
 let _tickRefresh=0;
 setInterval(()=>{
  if(document.visibilityState!=='visible')return;
- if(!_dbReady){reconectar(false);return}
+ if(!_dbReady){if(pendCount())dbSync();reconectar(false);return}
  if(pendCount())dbSync();
  _tickRefresh++;
  /* Mientras el canal en vivo no demuestre que funciona, releemos cada 15 s.
