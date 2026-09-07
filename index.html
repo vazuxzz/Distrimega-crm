@@ -1722,7 +1722,7 @@ cfm('¿Borrar TODAS las conversaciones ('+n+')? Esta acción no se puede deshace
  log('Eliminó','Conversación','Borró todas las conversaciones ('+n+')',{cantidad:n},null);
  S.conversaciones=[];S.ui.wzAc=null;sv();rA();tst('Conversaciones borradas');
  // Vaciar el buffer del servidor para que no se recreen al recargar
- const _url=(WA_SERVER||S.config.serverUrl||'').trim();
+ const _url=srvUrl();
  if(_url&&modoWA()!=='meta')fetch(_url+'/api/clear-buffer',{method:'POST',headers:{'x-api-key':S.config.apiKey||'','ngrok-skip-browser-warning':'true'}}).catch(()=>{});
 },'Borrar todo')
 }
@@ -1771,7 +1771,7 @@ const tipo=S.ui.wzTipo||'cliente';const tc=document.getElementById('wtC'),tp=doc
 const st=document.getElementById('wSt');
 if(_waOn){st.classList.add('ok');st.textContent='● '+_waPhone}
 else if(modoWA()==='meta'){st.classList.remove('ok');st.textContent=(_metaSt&&_metaSt.estado)?'API: '+_metaSt.estado:'API: conectando...'}
-else if(WA_SERVER||S.config.serverUrl){st.classList.remove('ok');st.textContent='Conectando...'}
+else if(srvUrl()){st.classList.remove('ok');st.textContent='Conectando...'}
 else{st.classList.remove('ok');st.textContent='Sin servidor'}}
 
 /* Manda un mensaje por WhatsApp: en modo API oficial va por la función de
@@ -1881,7 +1881,9 @@ let _srvCfg=null,_srvCfgErr='',_srvCfgPedido=false,_wcModo=null,_metaSt=null,_sr
 /* Dirección de la función de WhatsApp que vive dentro de Supabase. Es la que
    recibe los mensajes de Meta y la que usamos para mandarlos. */
 const FN_WA=SB_URL+'/functions/v1/whatsapp';
-function srvUrl(){return (WA_SERVER||S.config.serverUrl||'').trim()}
+/* La dirección guardada manda sobre la de fábrica: así se puede mudar el
+   servidor a otro lado sin tocar el código. */
+function srvUrl(){return (S.config.serverUrl||WA_SERVER||'').trim()}
 function modoWA(){return S.config.apiProv==='meta'?'meta':'baileys'}
 function wcModo(){return _wcModo||modoWA()}
 function cabWA(){return {'Content-Type':'application/json','x-api-key':S.config.apiKey||'','ngrok-skip-browser-warning':'true'}}
@@ -2056,7 +2058,10 @@ function openWC(){
         :`<iframe src="${_u}/qr" style="width:100%;height:430px;border:1px solid var(--border);border-radius:14px;background:#fff" title="Código QR WhatsApp"></iframe>`;
       qrArea=`<div style="text-align:center;padding:6px 0">${_img}<p style="font-size:11px;color:var(--txt3);margin-top:8px">¿No ves el código?</p><a href="${_u}/qr" target="_blank" rel="noopener" style="display:inline-block;margin-top:6px;padding:9px 14px;border:1px solid var(--wa);border-radius:12px;color:var(--wa);font-weight:600;font-size:13px;text-decoration:none">Abrir el QR en otra pestaña ↗</a>${btnQR}</div>`;
     }
-    cuerpo=qrFallo+qrArea;
+    /* Dirección del servidor: se puede cambiar sin tocar el código, para poder
+       mudarlo a otro alojamiento o a una computadora propia. */
+    const campoUrl=`<div class="fd"><label>Dirección del servidor de WhatsApp</label><input data-k="serverUrl" value="${esc(srvUrl())}" placeholder="https://mi-servidor.onrender.com" autocomplete="off" spellcheck="false"><div style="font-size:11px;color:var(--txt3);margin-top:6px">Es el programa que arma el código QR. Se guarda en este dispositivo.</div></div>`;
+    cuerpo=qrFallo+campoUrl+qrArea;
   }
 
   document.getElementById('mT').innerHTML='Conectar <em>WhatsApp</em>';
@@ -2069,7 +2074,7 @@ ${(_waOn&&modo==='baileys')?`<button type="button" style="width:100%;padding:10p
   document.getElementById('ovl').classList.add('on');
 }
 function logoutWA(){
-  const url=(WA_SERVER||S.config.serverUrl||'').trim();
+  const url=srvUrl();
   if(url) fetch(url+'/api/logout',{method:'POST',headers:{'x-api-key':S.config.apiKey||'','ngrok-skip-browser-warning':'true'}}).catch(()=>{});
   _waOn=false;_waPhone='';_wsQr=null;
   if(_ws){try{_ws.close()}catch{}_ws=null}
@@ -2137,7 +2142,12 @@ if(type==='waconfig'){
   if(!d.mtPhone){tst('Falta el ID del número de teléfono');return}
   if(!d.mtToken&&!mt.tieneToken){tst('Falta el token de Meta');return}
  }
- const antes={modo:(_srvCfg&&_srvCfg.provider)||'baileys',distribucion:S.config.dist};
+ const antes={modo:(_srvCfg&&_srvCfg.provider)||'baileys',distribucion:S.config.dist,servidor:srvUrl()};
+ const urlAntes=srvUrl();
+ if('serverUrl' in d)S.config.serverUrl=(d.serverUrl||'').trim().replace(/\/+$/,'');
+ const urlCambio=srvUrl()!==urlAntes;
+ /* Si se cambió de servidor, se corta el canal viejo y se empieza de cero. */
+ if(urlCambio){if(_ws){try{_ws.close()}catch{}_ws=null}_waOn=false;_waPhone='';_wsQr=null;_srvSt=null;_qrErr=''}
  Object.assign(S.config,{dist:d.dist||'aleatoria',autoLead:true,apiProv:modo,apiOn:modo!=='baileys'});
  if(modo==='meta'){
   fetch(FN_WA+'/config',{method:'POST',headers:cabWA(),body:JSON.stringify({meta:{token:d.mtToken||'',phoneNumberId:d.mtPhone||'',appSecret:d.mtSecret||''}})})
@@ -2150,7 +2160,7 @@ if(type==='waconfig'){
      si el servidor había quedado en modo API oficial el código nunca salía. */
   activarQR();
  }
- log('Configuró','Configuración','Conexión de WhatsApp',antes,{modo,distribucion:S.config.dist});
+ log('Configuró','Configuración','Conexión de WhatsApp',antes,{modo,distribucion:S.config.dist,servidor:srvUrl()});
  sv();cM();rWS();return}
 if(type==='usuario'){if(!d.nombre||!d.correo||!d.telefono){tst('Completá los campos básicos');return}if(!/^[^@]+@[^@]+\.[^@]+$/.test(d.correo)){tst('Correo inválido');return}if(!id&&!d.pass){tst('Ingresá contraseña');return}if(id){const u=S.usuarios.find(x=>x.id===id);const antes={nombre:u.nombre,correo:u.correo,telefono:u.telefono,rol:u.rol||'sin rol'};u.nombre=d.nombre;u.correo=d.correo;u.telefono=d.telefono;if(d.pass){if(d.pass.length<4){tst('Contraseña corta');return}u.passHash=hs(d.pass)}if(u.rol!=='owner'&&d.rol!==u.rol&&!(d.rol==='admin'&&!isOwner())){u.rol=d.rol;if(!u.permisos)u.permisos={};if(d.rol==='admin'){PERMS.forEach(p=>u.permisos[p]=true)}else if(d.rol==='vendedor'){PERMS.forEach(p=>u.permisos[p]=VEND_DEF_PERMS.includes(p))}}log('Editó','Usuario',u.nombre,antes,{nombre:u.nombre,correo:u.correo,telefono:u.telefono,rol:u.rol||'sin rol'})}else{if(d.pass.length<4){tst('Contraseña corta');return}if(S.usuarios.some(u=>u.correo.toLowerCase()===d.correo.toLowerCase())){tst('Correo ya registrado');return}if(d.rol==='admin'&&!isOwner())d.rol='';if(d.rol==='owner')d.rol='';const prm={};PERMS.forEach(p=>prm[p]=(d.rol==='admin')||(d.rol==='vendedor'&&VEND_DEF_PERMS.includes(p)));S.usuarios.unshift({id:uid(),nombre:d.nombre,correo:d.correo,telefono:d.telefono,passHash:hs(d.pass),rol:d.rol||'',permisos:prm,bienvenida:{activo:false,texto:''},creado:nI(),activo:true});log('Creó','Usuario',d.nombre,null,{nombre:d.nombre,correo:d.correo,rol:d.rol||'sin rol'})}sv();rA();cM();tst(id?'Actualizado':'Registrado');return}
 if(type==='asignarAdmin'){if(!d.userId){tst('Elegí un usuario');return}const u=S.usuarios.find(x=>x.id===d.userId);if(u){const antes=u.rol||'sin rol';u.rol='admin';if(!u.permisos)u.permisos={};PERMS.forEach(p=>u.permisos[p]=true);log('Asignó','Usuario',u.nombre+' → Administrador',{rol:antes},{rol:'admin'});sv();rA();cM();tst('Administrador asignado')}return}
@@ -2277,7 +2287,7 @@ function initWS(){
   clearTimeout(_wsRetry);
   /* En modo API oficial los mensajes llegan por la base, no por este canal. */
   if(modoWA()==='meta'){checkMeta();return}
-  const url=(WA_SERVER||S.config.serverUrl||'').trim();
+  const url=srvUrl();
   if(!url||_ws)return;
   const wsUrl=url.replace(/^https/,'wss').replace(/^http/,'ws');
   try{
